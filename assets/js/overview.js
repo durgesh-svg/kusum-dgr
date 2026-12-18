@@ -5,6 +5,10 @@
 // ─────────────────────────────────────────────────────────────
 
 const CUTOFF_HOUR = 21; // 9 PM cutoff
+// Mirror of dgr-flow.js: a string is 28 modules, DC follows the module wattage
+// stored on the report. Rows filed before that field existed assume 550 Wp.
+const OV_MODULES_PER_STRING = 28;
+const OV_DEFAULT_MODULE_WP  = 550;
 const OV_PAGE_SIZE = 25;
 let ovActiveTab = 'compliance';
 let ovAutoRefreshTimer = null;
@@ -571,7 +575,7 @@ async function showInvHealth(siteName) {
   const filterTo   = document.getElementById('ovTo')?.value   || '';
 
   const { data: rows } = await sb.from('dgr_submissions')
-    .select('report_date,inv_gen,inv_strings_count,total_gen_kwh,dc_cuf_pct,dc_capacity_kw')
+    .select('report_date,inv_gen,inv_strings_count,inv_module_wp,total_gen_kwh,dc_cuf_pct,dc_capacity_kw')
     .eq('site_name', siteName)
     .gte('report_date', filterFrom)
     .lte('report_date', filterTo)
@@ -623,7 +627,7 @@ function _buildDateBlocks(rows, siteName, idPrefix) {
     const n     = inv.length || 1;
     const metrics = inv.map((kwh, i) => {
       const sc  = parseFloat(strs[i]) || 0;
-      const dc  = sc > 0 ? +(sc * 15.4).toFixed(1) : +(dcTot / n).toFixed(1);
+      const dc  = sc > 0 ? +(sc * OV_MODULES_PER_STRING * (parseFloat((r.inv_module_wp||[])[i]) || OV_DEFAULT_MODULE_WP) / 1000).toFixed(1) : +(dcTot / n).toFixed(1);
       const cuf = dc > 0 ? +((+kwh / (dc * 24)) * 100).toFixed(2) : 0;
       return { kwh: +kwh || 0, sc, dc, cuf };
     });
@@ -777,7 +781,7 @@ async function expandSiteBlock(siteName, blockId) {
   const filterFrom = document.getElementById('ovFrom')?.value || '';
   const filterTo   = document.getElementById('ovTo')?.value   || '';
   const { data: rows } = await sb.from('dgr_submissions')
-    .select('report_date,inv_gen,inv_strings_count,total_gen_kwh,dc_cuf_pct,dc_capacity_kw')
+    .select('report_date,inv_gen,inv_strings_count,inv_module_wp,total_gen_kwh,dc_cuf_pct,dc_capacity_kw')
     .eq('site_name', siteName)
     .gte('report_date', filterFrom)
     .lte('report_date', filterTo)
@@ -808,7 +812,7 @@ function downloadInvExcel() {
 
     const metrics = inv.map((kwh, i) => {
       const sc  = parseFloat(strs[i]) || 0;
-      const dc  = sc > 0 ? +(sc * 15.4).toFixed(1) : +(dcTot / n).toFixed(1);
+      const dc  = sc > 0 ? +(sc * OV_MODULES_PER_STRING * (parseFloat((r.inv_module_wp||[])[i]) || OV_DEFAULT_MODULE_WP) / 1000).toFixed(1) : +(dcTot / n).toFixed(1);
       const cuf = dc > 0 ? +((+kwh / (dc * 24)) * 100).toFixed(2) : 0;
       return { kwh: +kwh || 0, sc, dc, cuf };
     });
