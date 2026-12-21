@@ -285,7 +285,7 @@ function startDGR(siteName){
     // Inverter
     inv_gen:new Array(n).fill(0),
     inv_strings_count:new Array(n).fill(''),
-    inv_module_wp:new Array(n).fill(DEFAULT_MODULE_WP),
+    inv_module_wp:new Array(n).fill(''),
     inv_modules_cleaned:new Array(n).fill(null).map(()=>({cleaned:'',total:''})),
     total_gen_kwh:0,
     // Performance
@@ -353,7 +353,7 @@ async function editSubmission(id){
       strings_per_inv:(data.inv_strings||site?.strings_per_inv||[]),
       inv_gen:Array.isArray(data.inv_gen)?data.inv_gen:new Array(n).fill(0),
       inv_strings_count:Array.isArray(data.inv_strings_count)?data.inv_strings_count:new Array(n).fill(''),
-      inv_module_wp:Array.isArray(data.inv_module_wp)&&data.inv_module_wp.length?data.inv_module_wp:new Array(n).fill(DEFAULT_MODULE_WP),
+      inv_module_wp:Array.isArray(data.inv_module_wp)&&data.inv_module_wp.length?data.inv_module_wp:new Array(n).fill(''),
       inv_modules_cleaned:Array.isArray(data.inv_modules_cleaned)?data.inv_modules_cleaned:new Array(n).fill(null).map(()=>({cleaned:'',total:''})),
       grid_outage_details:Array.isArray(data.grid_outage_details)?data.grid_outage_details:[],
       plant_outage_details:Array.isArray(data.plant_outage_details)?data.plant_outage_details:[],
@@ -490,14 +490,24 @@ const VAL_OUTAGE_TO='18:00';
 // NOTE: MODULES_PER_STRING stays fixed at 28. It is not 28 everywhere (Bidasar is
 // ~22, Ratnania Cohra ~21), so those two sites still compute a wrong DC.
 const MODULES_PER_STRING=28;
+const VAL_MIN_WP=100, VAL_MAX_WP=1000;
+// 550 is NOT an entry-time default. The box starts empty and the engineer has to
+// fill it, because a site running 540 Wp would otherwise be filed as 550 forever
+// by anyone who just tapped past a pre-filled box. This constant survives only as
+// the historical fallback for reports written before the field existed, which is
+// what export-offline.js, overview.js, sync-to-sheets and the dashboard use it for.
 const DEFAULT_MODULE_WP=550;
+// 0 when the wattage has not been entered, so DC and CUF show as em dash rather
+// than as a number computed from a wattage nobody supplied.
 function kwPerString(wp){
-  const w=parseFloat(wp)||DEFAULT_MODULE_WP;
+  const w=parseFloat(wp);
+  if(!Number.isFinite(w)||w<VAL_MIN_WP||w>VAL_MAX_WP)return 0;
   return MODULES_PER_STRING*w/1000;
 }
 function invModuleWp(i){
   const a=formData.inv_module_wp||[];
-  return parseFloat(a[i])||DEFAULT_MODULE_WP;
+  const w=parseFloat(a[i]);
+  return Number.isFinite(w)?w:0;
 }
 function validateReport(screen){
   const errors=[],warnings=[];
@@ -506,18 +516,20 @@ function validateReport(screen){
   const n=parseInt(formData.inverter_count,10)||0;
   const gen=formData.inv_gen||[], sc=formData.inv_strings_count||[], design=formData.strings_per_inv||[];
   // Screen 2: inverters
-  let over=[];
+  let over=[], noWp=[];
   for(let i=0;i<n;i++){
     const g=parseFloat(gen[i])||0, s=parseFloat(sc[i])||0;
     if(g<0)err(2,`Inverter ${i+1}: generation cannot be negative`);
     const kwStr=kwPerString(invModuleWp(i));
-    if(s>0&&g>s*kwStr*VAL_MAX_SY)
+    if(kwStr<=0)noWp.push(i+1);
+    if(kwStr>0&&s>0&&g>s*kwStr*VAL_MAX_SY)
       err(2,`Inverter ${i+1}: ${g.toLocaleString('en-IN')} kWh is more than ${s} strings can make in a day (max about ${Math.round(s*kwStr*VAL_MAX_SY).toLocaleString('en-IN')} kWh). Check the kWh or the string count.`);
     if(s>0&&design[i]>0&&s>design[i])over.push(`${i+1} (${s} of ${design[i]})`);
   }
   const dc=parseFloat(formData.dc_capacity_kw)||0, total=parseFloat(formData.total_gen_kwh)||0;
   if(dc>0&&total>dc*VAL_MAX_SY)
     err(2,`Total ${total.toLocaleString('en-IN')} kWh is more than a ${dc.toLocaleString('en-IN')} kW plant can make in a day (max about ${Math.round(dc*VAL_MAX_SY).toLocaleString('en-IN')} kWh).`);
+  if(noWp.length)err(2,`Enter the module wattage (Wp), ${VAL_MIN_WP}\u2013${VAL_MAX_WP}, on inverter ${noWp.join(', ')}.`);
   if(over.length)warn('strings_over',`Strings above the site's design count on inverter ${over.join(', ')}. Confirm the count is right.`);
   // Screen 1: a late report has to say why
   const lk=lateKind();
@@ -863,7 +875,7 @@ function buildScreen2(){
   if(!Array.isArray(formData.inv_strings_count)||formData.inv_strings_count.length!==n)
     formData.inv_strings_count=new Array(n).fill('');
   if(!Array.isArray(formData.inv_module_wp)||formData.inv_module_wp.length!==n)
-    formData.inv_module_wp=new Array(n).fill(DEFAULT_MODULE_WP);
+    formData.inv_module_wp=new Array(n).fill('');
   const dc=formData.dc_capacity_kw||0;
   const invKwp=dc>0&&n>0?dc/n:0;
   const dcPerf=calcDCPerf(n);
@@ -896,7 +908,8 @@ function buildScreen2(){
         <input type="number" inputmode="numeric" min="1" max="30" id="s2sc${i}" value="${scVal||''}" placeholder="Strings"
           style="font-size:11px;padding:5px 4px;text-align:center"
           onchange="onStringCount(${i},this.value)">
-        <input type="number" inputmode="numeric" min="100" max="1000" step="1" id="s2wp${i}" value="${formData.inv_module_wp[i]||''}" placeholder="Wp"
+        <input type="number" inputmode="numeric" min="${VAL_MIN_WP}" max="${VAL_MAX_WP}" step="1" id="s2wp${i}" value="${formData.inv_module_wp[i]||''}" placeholder="Wp"
+          class="${kwPerString(formData.inv_module_wp[i])>0?'':'input-err'}"
           style="font-size:11px;padding:5px 4px;text-align:center"
           onchange="onModuleWp(${i},this.value)">
         <div class="inv-dc-cap" id="s2dc${i}">${p.dc>0?p.dc+' kW':'—'}</div>
@@ -905,7 +918,7 @@ function buildScreen2(){
         <div class="inv-stats-row" style="display:none" id="s2mob${i}">
           <div class="inv-stat-item"><span class="inv-stat-label">kWh/kWp</span><span class="inv-stat-value" id="s2mob_sy${i}">${sy}</span></div>
           <div class="inv-stat-item"><span class="inv-stat-label">kWh/str</span><span class="inv-stat-value" style="color:var(--gray)">${perStr}</span></div>
-          <div class="inv-stat-item"><span class="inv-stat-label">kW/str</span><span class="inv-stat-value" id="s2mob_kws${i}">${kwPerString(invModuleWp(i)).toFixed(2)}</span></div>
+          <div class="inv-stat-item"><span class="inv-stat-label">kW/str</span><span class="inv-stat-value" id="s2mob_kws${i}">${kwStrText(invModuleWp(i))}</span></div>
           <div class="inv-stat-item"><span class="inv-stat-label">DC kW</span><span class="inv-stat-value" style="color:var(--blue)" id="s2mob_dc${i}">${p.dc>0?p.dc:'—'}</span></div>
           <div class="inv-stat-item"><span class="inv-stat-label">DC CUF%</span><span class="inv-stat-value" style="color:var(--green-dark)" id="s2mob_cuf${i}">${p.dcCuf>0?p.dcCuf+'%':'—'}</span></div>
         </div>
@@ -983,20 +996,21 @@ function onInvGen(idx,val){
   if(psEl)psEl.textContent=s>0?(gen/s).toFixed(1):'—';
   updateDCPerfDisplay(formData.inverter_count||1);
 }
-// Module wattage for one inverter. Blank or silly values fall back to the
-// default rather than producing a zero DC, which would hide the whole row.
+// Module wattage for one inverter. A blank or out-of-range box stays as the
+// engineer left it — it is not quietly rewritten to a default. Screen 2 will not
+// advance until every inverter has one, so the gap is caught rather than guessed.
 function onModuleWp(idx,val){
   if(!Array.isArray(formData.inv_module_wp))formData.inv_module_wp=[];
-  const inp=document.getElementById('s2wp'+idx);
   const v=parseFloat(val);
-  if(!isFinite(v)||v<100||v>1000){
-    formData.inv_module_wp[idx]=DEFAULT_MODULE_WP;
-    if(inp)inp.value=DEFAULT_MODULE_WP;
-  } else formData.inv_module_wp[idx]=v;
+  formData.inv_module_wp[idx]=(Number.isFinite(v)&&v>=VAL_MIN_WP&&v<=VAL_MAX_WP)?v:'';
+  const inp=document.getElementById('s2wp'+idx);
+  if(inp)inp.classList.toggle('input-err',!(kwPerString(formData.inv_module_wp[idx])>0));
   const kws=document.getElementById('s2mob_kws'+idx);
-  if(kws)kws.textContent=kwPerString(formData.inv_module_wp[idx]).toFixed(2);
+  if(kws)kws.textContent=kwStrText(formData.inv_module_wp[idx]);
   updateDCPerfDisplay(formData.inverter_count||1);
 }
+// kW per string for display: em dash until there is a wattage to compute it from.
+function kwStrText(wp){const k=kwPerString(wp);return k>0?k.toFixed(2):'\u2014';}
 function onModCleaned(idx,field,val){
   if(!formData.inv_modules_cleaned[idx])formData.inv_modules_cleaned[idx]={cleaned:'',total:''};
   formData.inv_modules_cleaned[idx][field]=val;
@@ -1216,12 +1230,7 @@ function buildScreen5(){
   const mogOpts=MOG_OPTIONS.map(o=>`<option value="${o}"${formData.mog_level===o?' selected':''}>${o}</option>`).join('');
   // Cameras: the engineer enters the total and how many work; the shortfall is
   // the remainder, never typed, same as the grass rows on screen 6.
-  const _ct=parseInt(formData.cameras_total,10), _cw=parseInt(formData.cameras_working,10);
-  const camTot=Number.isFinite(_ct)&&_ct>0?_ct:0;
-  const camWork=Number.isFinite(_cw)&&_cw>0?_cw:0;
-  const camOver=camTot>0&&camWork>camTot;
-  const camDown=camTot>0?Math.max(camTot-camWork,0):0;
-  formData.cameras_not_working=camTot>0?camDown:null;
+  const _cam=camCounts();
   const mogDangerOpts=['Critical','Low'];
   el.innerHTML=`
     <div class="card">
@@ -1275,20 +1284,19 @@ function buildScreen5(){
       <div class="card-title">CCTV cameras</div>
       <div class="grid-pair">
         <div><label>Total cameras <span style="color:var(--red)">*</span></label>
-          <input type="number" inputmode="numeric" min="0" value="${formData.cameras_total!=null?formData.cameras_total:''}" placeholder="0"
-            class="${camTot>0?'':'input-err'}" onchange="onCameras('total',this.value)">
+          <input type="number" inputmode="numeric" min="0" id="s5cTot" value="${formData.cameras_total!=null?formData.cameras_total:''}" placeholder="0"
+            class="${_cam.tot>0?'':'input-err'}" oninput="onCameras('total',this.value)">
         </div>
         <div><label>Working <span style="color:var(--red)">*</span></label>
-          <input type="number" inputmode="numeric" min="0" value="${formData.cameras_working!=null?formData.cameras_working:''}" placeholder="0"
-            class="${formData.cameras_working!=null?'':'input-err'}" onchange="onCameras('working',this.value)">
+          <input type="number" inputmode="numeric" min="0" id="s5cWrk" value="${formData.cameras_working!=null?formData.cameras_working:''}" placeholder="0"
+            class="${formData.cameras_working!=null?'':'input-err'}" oninput="onCameras('working',this.value)">
         </div>
         <div><label>Not working</label>
-          <input type="number" value="${camTot>0?camDown:''}" placeholder="—" disabled
+          <input type="number" id="s5cDown" value="${_cam.tot>0?_cam.down:''}" placeholder="—" disabled
             style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
         </div>
       </div>
-      ${camOver?`<div class="warning-box" style="margin-top:8px">${camWork} working is more than the ${camTot} total cameras. Check the counts.</div>`:''}
-      ${camTot>0&&camDown>0?`<div class="warning-box" style="margin-top:8px">${camDown} camera${camDown>1?'s':''} not working &mdash; raise a ticket if it is not already open.</div>`:''}
+      <div id="s5cNote">${camNoteHtml(_cam)}</div>
     </div>
   `;
 }
@@ -1368,48 +1376,78 @@ function buildScreen6(){
   // Grass between the module rows. Counted in rows, not modules: site_config has
   // no row count, so the total is entered. Uncleaned is the remainder, never
   // typed — two figures that have to agree are two chances to miscount.
-  const gt=parseInt(formData.grass_rows_total,10);
-  const gc=parseInt(formData.grass_rows_cleaned,10);
-  const gTot=Number.isFinite(gt)&&gt>0?gt:0;
-  const gcN=Number.isFinite(gc)&&gc>0?gc:0;
-  const gOver=gTot>0&&gcN>gTot;
-  const gUn=gTot>0?Math.max(gTot-gcN,0):0;
-  formData.grass_rows_uncleaned=gTot>0?gUn:null;
+  const _grs=grassCounts();
   html+=`<div class="card">
     <div class="card-title">Grass cutting</div>
     <div class="grid-pair">
       <div><label>Total rows <span style="color:var(--red)">*</span></label>
-        <input type="number" inputmode="numeric" min="0" value="${formData.grass_rows_total!=null?formData.grass_rows_total:''}" placeholder="0"
-          class="${gTot>0?'':'input-err'}" onchange="onGrassRows('total',this.value)">
+        <input type="number" inputmode="numeric" min="0" id="s6gTot" value="${formData.grass_rows_total!=null?formData.grass_rows_total:''}" placeholder="0"
+          class="${_grs.tot>0?'':'input-err'}" oninput="onGrassRows('total',this.value)">
       </div>
       <div><label>Rows cleaned <span style="color:var(--red)">*</span></label>
-        <input type="number" inputmode="numeric" min="0" value="${formData.grass_rows_cleaned!=null?formData.grass_rows_cleaned:''}" placeholder="0"
-          class="${formData.grass_rows_cleaned!=null?'':'input-err'}" onchange="onGrassRows('cleaned',this.value)">
+        <input type="number" inputmode="numeric" min="0" id="s6gCln" value="${formData.grass_rows_cleaned!=null?formData.grass_rows_cleaned:''}" placeholder="0"
+          class="${formData.grass_rows_cleaned!=null?'':'input-err'}" oninput="onGrassRows('cleaned',this.value)">
       </div>
       <div><label>Rows uncleaned</label>
-        <input type="number" value="${gTot>0?gUn:''}" placeholder="—" disabled
+        <input type="number" id="s6gUn" value="${_grs.tot>0?_grs.un:''}" placeholder="—" disabled
           style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
       </div>
     </div>
-    ${gOver?`<div class="warning-box" style="margin-top:8px">${gcN} cleaned is more than the ${gTot} total rows. Check the counts.</div>`:''}
-    ${gTot>0?`<div class="auto-calc" style="margin-top:8px">
-      <div class="auto-calc-label">Done</div>
-      <div class="auto-calc-value">${gcN} of ${gTot} rows &middot; ${Math.round(gcN/gTot*100)}%</div>
-    </div>`:''}
+    <div id="s6gNote">${grassNoteHtml(_grs)}</div>
   </div>`;
   el.innerHTML=html;
 }
-// Only 'total' and 'working' are entered; buildScreen5 fills not_working from them.
+// Cameras and grass rows: the engineer types the total and the done count, and
+// the remainder appears as they type. These update the derived box in place
+// rather than calling buildScreen5/6 — a rebuild replaces the innerHTML and
+// would pull focus out of the field mid-keystroke, which is why these used to
+// wait for onchange (i.e. for the engineer to tap somewhere else first).
+function camCounts(){
+  const t=parseInt(formData.cameras_total,10), w=parseInt(formData.cameras_working,10);
+  const tot=Number.isFinite(t)&&t>0?t:0;
+  const wrk=Number.isFinite(w)&&w>0?w:0;
+  const down=tot>0?Math.max(tot-wrk,0):0;
+  formData.cameras_not_working=tot>0?down:null;
+  return{tot,wrk,down,over:tot>0&&wrk>tot};
+}
+function camNoteHtml(c){
+  if(c.over)return`<div class="warning-box" style="margin-top:8px">${c.wrk} working is more than the ${c.tot} total cameras. Check the counts.</div>`;
+  if(c.tot>0&&c.down>0)return`<div class="warning-box" style="margin-top:8px">${c.down} camera${c.down>1?'s':''} not working &mdash; raise a ticket if it is not already open.</div>`;
+  return'';
+}
 function onCameras(which,val){
   const v=parseInt(val,10);
   formData['cameras_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
-  buildScreen5();
+  const c=camCounts();
+  const d=document.getElementById('s5cDown'); if(d)d.value=c.tot>0?c.down:'';
+  const t=document.getElementById('s5cTot'); if(t)t.classList.toggle('input-err',!(c.tot>0));
+  const w=document.getElementById('s5cWrk'); if(w)w.classList.toggle('input-err',formData.cameras_working==null);
+  const n=document.getElementById('s5cNote'); if(n)n.innerHTML=camNoteHtml(c);
 }
-// Only 'total' and 'cleaned' are entered; buildScreen6 fills uncleaned from them.
+function grassCounts(){
+  const t=parseInt(formData.grass_rows_total,10), c=parseInt(formData.grass_rows_cleaned,10);
+  const tot=Number.isFinite(t)&&t>0?t:0;
+  const cln=Number.isFinite(c)&&c>0?c:0;
+  const un=tot>0?Math.max(tot-cln,0):0;
+  formData.grass_rows_uncleaned=tot>0?un:null;
+  return{tot,cln,un,over:tot>0&&cln>tot};
+}
+function grassNoteHtml(g){
+  if(g.over)return`<div class="warning-box" style="margin-top:8px">${g.cln} cleaned is more than the ${g.tot} total rows. Check the counts.</div>`;
+  if(g.tot>0)return`<div class="auto-calc" style="margin-top:8px">
+      <div class="auto-calc-label">Done</div>
+      <div class="auto-calc-value">${g.cln} of ${g.tot} rows &middot; ${Math.round(g.cln/g.tot*100)}%</div>
+    </div>`;
+  return'';
+}
 function onGrassRows(which,val){
   const v=parseInt(val,10);
   formData['grass_rows_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
-  buildScreen6();
+  const g=grassCounts();
+  const u=document.getElementById('s6gUn'); if(u)u.value=g.tot>0?g.un:'';
+  const t=document.getElementById('s6gTot'); if(t)t.classList.toggle('input-err',!(g.tot>0));
+  const c=document.getElementById('s6gCln'); if(c)c.classList.toggle('input-err',formData.grass_rows_cleaned==null);
+  const n=document.getElementById('s6gNote'); if(n)n.innerHTML=grassNoteHtml(g);
 }
 function setCycleStatus(key,elem,status){formData[key]=status;buildScreen6();}
 
