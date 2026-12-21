@@ -360,6 +360,13 @@ body.modal-open{overflow:hidden}
 /* ── Layout helpers ── */
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
+/* Two entered figures plus one derived from them. Three across is too tight on
+   a phone, so the pair sits on one row and the derived field takes the next. */
+.grid-pair{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
+@media(max-width:540px){
+  .grid-pair{grid-template-columns:1fr 1fr}
+  .grid-pair > :last-child{grid-column:1/-1}
+}
 .flex-between{display:flex;justify-content:space-between;align-items:center}
 .flex-center{display:flex;align-items:center}
 .gap-4px{gap:4px}.gap-6{gap:6px}.gap-8{gap:8px}

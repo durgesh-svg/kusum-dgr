@@ -309,6 +309,8 @@ function startDGR(siteName){
     cleaning_c2_status:'not-started',cleaning_c2_tds:null,
     cleaning_c3_status:'not-started',cleaning_c3_tds:null,
     modules_cleaned_today:null,modules_total:null,
+    grass_rows_cleaned:null,grass_rows_uncleaned:null,grass_rows_total:null,
+    cameras_total:null,cameras_working:null,cameras_not_working:null,
     // Weather
     // Rejection flags — cleared for fresh DGR
     _isRejectedEdit:false,_rejectionNote:'',_reviewedBy:'',
@@ -544,10 +546,22 @@ function validateReport(screen){
   });
   if(formData.grid_outage)win(formData.grid_outage_details||[],'Grid outage','reason','reason',true);
   if(formData.plant_outage)win(formData.plant_outage_details||[],'Plant fault','fault_code','fault code');
+  // Screen 6: grass cutting — both figures are required; 0 cleaned is a valid
+  // answer (nothing cut today), an empty box is not.
+  const grT=parseInt(formData.grass_rows_total,10);
+  const grC=parseInt(formData.grass_rows_cleaned,10);
+  if(!Number.isFinite(grT)||grT<=0)err(6,'Grass cutting: enter the total number of rows on site.');
+  if(!Number.isFinite(grC)||grC<0)err(6,'Grass cutting: enter how many rows are cleaned (0 if none).');
+  else if(Number.isFinite(grT)&&grT>0&&grC>grT)err(6,`Grass cutting: ${grC} rows cleaned is more than the ${grT} total rows.`);
   // Screen 5: transformer
   const wti=parseFloat(formData.wti_c)||0, oti=parseFloat(formData.oti_c)||0;
   if(wti>VAL_MAX_TEMP)err(5,`WTI ${wti}°C is above ${VAL_MAX_TEMP}°C; no transformer runs that hot. Check the reading.`);
   if(oti>VAL_MAX_TEMP)err(5,`OTI ${oti}°C is above ${VAL_MAX_TEMP}°C; no transformer runs that hot. Check the reading.`);
+  // Cameras: both figures required; 0 working is a valid answer, blank is not.
+  const cT=parseInt(formData.cameras_total,10), cW=parseInt(formData.cameras_working,10);
+  if(!Number.isFinite(cT)||cT<=0)err(5,'Cameras: enter the total number of cameras on site.');
+  if(!Number.isFinite(cW)||cW<0)err(5,'Cameras: enter how many are working (0 if none).');
+  else if(Number.isFinite(cT)&&cT>0&&cW>cT)err(5,`Cameras: ${cW} working is more than the ${cT} total cameras.`);
   return{errors,warnings};
 }
 // Shows the current screen's errors at its top; true when the screen may advance
@@ -566,7 +580,7 @@ function showScreenErrors(screen){
 }
 
 function goNext(){
-  if(currentScreen>=1&&currentScreen<=5&&!showScreenErrors(currentScreen))return;
+  if(currentScreen>=1&&currentScreen<=6&&!showScreenErrors(currentScreen))return;
   if(currentScreen===1){
     // Time restriction: block today before 6 PM (Feature 1)
     const todayStr=new Date().toISOString().split('T')[0];
@@ -1200,6 +1214,14 @@ function buildScreen5(){
   const wti=formData.wti_c||0;
   const oti=formData.oti_c||0;
   const mogOpts=MOG_OPTIONS.map(o=>`<option value="${o}"${formData.mog_level===o?' selected':''}>${o}</option>`).join('');
+  // Cameras: the engineer enters the total and how many work; the shortfall is
+  // the remainder, never typed, same as the grass rows on screen 6.
+  const _ct=parseInt(formData.cameras_total,10), _cw=parseInt(formData.cameras_working,10);
+  const camTot=Number.isFinite(_ct)&&_ct>0?_ct:0;
+  const camWork=Number.isFinite(_cw)&&_cw>0?_cw:0;
+  const camOver=camTot>0&&camWork>camTot;
+  const camDown=camTot>0?Math.max(camTot-camWork,0):0;
+  formData.cameras_not_working=camTot>0?camDown:null;
   const mogDangerOpts=['Critical','Low'];
   el.innerHTML=`
     <div class="card">
@@ -1248,6 +1270,25 @@ function buildScreen5(){
         <button class="silica-pill${formData.silica_gel==='Blue'?' silica-blue-active':''}" onclick="formData.silica_gel='Blue';buildScreen5()">🔵 Blue (Active)</button>
         <button class="silica-pill${formData.silica_gel==='Orange'?' silica-orange-active':''}" onclick="formData.silica_gel='Orange';buildScreen5()">🟠 Orange (Replace)</button>
       </div>
+    </div>
+    <div class="card">
+      <div class="card-title">CCTV cameras</div>
+      <div class="grid-pair">
+        <div><label>Total cameras <span style="color:var(--red)">*</span></label>
+          <input type="number" inputmode="numeric" min="0" value="${formData.cameras_total!=null?formData.cameras_total:''}" placeholder="0"
+            class="${camTot>0?'':'input-err'}" onchange="onCameras('total',this.value)">
+        </div>
+        <div><label>Working <span style="color:var(--red)">*</span></label>
+          <input type="number" inputmode="numeric" min="0" value="${formData.cameras_working!=null?formData.cameras_working:''}" placeholder="0"
+            class="${formData.cameras_working!=null?'':'input-err'}" onchange="onCameras('working',this.value)">
+        </div>
+        <div><label>Not working</label>
+          <input type="number" value="${camTot>0?camDown:''}" placeholder="—" disabled
+            style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
+        </div>
+      </div>
+      ${camOver?`<div class="warning-box" style="margin-top:8px">${camWork} working is more than the ${camTot} total cameras. Check the counts.</div>`:''}
+      ${camTot>0&&camDown>0?`<div class="warning-box" style="margin-top:8px">${camDown} camera${camDown>1?'s':''} not working &mdash; raise a ticket if it is not already open.</div>`:''}
     </div>
   `;
 }
@@ -1324,7 +1365,51 @@ function buildScreen6(){
       </div>
     </div>
   </div>`;
+  // Grass between the module rows. Counted in rows, not modules: site_config has
+  // no row count, so the total is entered. Uncleaned is the remainder, never
+  // typed — two figures that have to agree are two chances to miscount.
+  const gt=parseInt(formData.grass_rows_total,10);
+  const gc=parseInt(formData.grass_rows_cleaned,10);
+  const gTot=Number.isFinite(gt)&&gt>0?gt:0;
+  const gcN=Number.isFinite(gc)&&gc>0?gc:0;
+  const gOver=gTot>0&&gcN>gTot;
+  const gUn=gTot>0?Math.max(gTot-gcN,0):0;
+  formData.grass_rows_uncleaned=gTot>0?gUn:null;
+  html+=`<div class="card">
+    <div class="card-title">Grass cutting</div>
+    <div class="grid-pair">
+      <div><label>Total rows <span style="color:var(--red)">*</span></label>
+        <input type="number" inputmode="numeric" min="0" value="${formData.grass_rows_total!=null?formData.grass_rows_total:''}" placeholder="0"
+          class="${gTot>0?'':'input-err'}" onchange="onGrassRows('total',this.value)">
+      </div>
+      <div><label>Rows cleaned <span style="color:var(--red)">*</span></label>
+        <input type="number" inputmode="numeric" min="0" value="${formData.grass_rows_cleaned!=null?formData.grass_rows_cleaned:''}" placeholder="0"
+          class="${formData.grass_rows_cleaned!=null?'':'input-err'}" onchange="onGrassRows('cleaned',this.value)">
+      </div>
+      <div><label>Rows uncleaned</label>
+        <input type="number" value="${gTot>0?gUn:''}" placeholder="—" disabled
+          style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
+      </div>
+    </div>
+    ${gOver?`<div class="warning-box" style="margin-top:8px">${gcN} cleaned is more than the ${gTot} total rows. Check the counts.</div>`:''}
+    ${gTot>0?`<div class="auto-calc" style="margin-top:8px">
+      <div class="auto-calc-label">Done</div>
+      <div class="auto-calc-value">${gcN} of ${gTot} rows &middot; ${Math.round(gcN/gTot*100)}%</div>
+    </div>`:''}
+  </div>`;
   el.innerHTML=html;
+}
+// Only 'total' and 'working' are entered; buildScreen5 fills not_working from them.
+function onCameras(which,val){
+  const v=parseInt(val,10);
+  formData['cameras_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
+  buildScreen5();
+}
+// Only 'total' and 'cleaned' are entered; buildScreen6 fills uncleaned from them.
+function onGrassRows(which,val){
+  const v=parseInt(val,10);
+  formData['grass_rows_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
+  buildScreen6();
 }
 function setCycleStatus(key,elem,status){formData[key]=status;buildScreen6();}
 
@@ -1586,6 +1671,12 @@ async function submitReport(){
       cleaning_c3_status:formData.cleaning_c3_status,cleaning_c3_tds:formData.cleaning_c3_tds,
       modules_cleaned_today:formData.modules_cleaned_today,
       modules_total:formData.modules_total,
+      grass_rows_cleaned:formData.grass_rows_cleaned,
+      grass_rows_uncleaned:formData.grass_rows_uncleaned,
+      grass_rows_total:formData.grass_rows_total,
+      cameras_total:formData.cameras_total,
+      cameras_working:formData.cameras_working,
+      cameras_not_working:formData.cameras_not_working,
       weather:formData.weather,
       rain:formData.rain, rain_intensity:formData.rain_intensity||null,
       rain_modules_cleaned:formData.rain_modules_cleaned,
@@ -1747,6 +1838,8 @@ Weather :- ${formData.weather||'—'} | Rain :- ${formData.rain?(formData.rain_i
 
 Module cleaning :- C1: ${formData.cleaning_c1_status} | C2: ${formData.cleaning_c2_status} | C3: ${formData.cleaning_c3_status}
 Modules cleaned :- ${formData.modules_cleaned_today||0} / ${formData.modules_total||'—'}
+Grass cutting :- ${(()=>{const c=parseInt(formData.grass_rows_cleaned,10)||0,u=parseInt(formData.grass_rows_uncleaned,10)||0,tt=parseInt(formData.grass_rows_total,10)||0,t=tt>0?tt:c+u;return t>0?`${c} of ${t} rows (${Math.round(c/t*100)}%)`:'not recorded';})()}
+Cameras :- ${(()=>{const t=parseInt(formData.cameras_total,10)||0,w=parseInt(formData.cameras_working,10)||0;return t>0?`${w} of ${t} working${t-w>0?` (${t-w} down)`:''}`:'not recorded';})()}
 
 Activity :- ${formData.daily_activity||'—'}
 Remarks :- ${formData.remarks||'—'}
