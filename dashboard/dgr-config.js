@@ -27,13 +27,9 @@
 
   const SB_URL = 'https://yvlagovdcxwmfkefdrnv.supabase.co';
   const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl2bGFnb3ZkY3h3bWZrZWZkcm52Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0ODc3ODQsImV4cCI6MjA4OTA2Mzc4NH0.uYH7pcSo-pi_ksVMTCWsTiLz5hlt5YZMaVuBRLQvlQ0';
-  const VER = '3';            // bump with the ?v= on the script tag when these files change
+  const VER = '2';            // bump with the ?v= on the script tag when these files change
   const PAGE = 1000;          // PostgREST's row cap per request
-  // A string is 28 modules; its DC follows the module wattage on the report.
-  // Reports filed before that field existed assume 550 Wp, which is 15.4 kW.
-  const MODULES_PER_STRING = 28;
-  const DEFAULT_MODULE_WP  = 550;
-  const DC_PER_STRING = MODULES_PER_STRING * DEFAULT_MODULE_WP / 1000; // 15.4 kW fallback
+  const DC_PER_STRING = 15.4; // kW, same constant as the DGR app
 
   // ---------- gate ----------
   const RANK = { engineer: 1, employee: 1, manager: 2, admin: 3, super_admin: 3, director: 4 };
@@ -81,7 +77,7 @@
     'dc_capacity_kw', 'ac_capacity_kw', 'total_gen_kwh', 'dc_cuf_pct', 'ac_cuf_pct', 'pr_pct', 'poa_kwh_m2', 'peak_radiation_wm2',
     'weather_avg_ambient_c', 'weather_avg_module_c', 'grid_outage_details', 'plant_outage_details', 'wti_c', 'oti_c',
     'silica_gel', 'mog_level', 'modules_cleaned_today', 'modules_total', 'weather', 'rain', 'daily_activity', 'remarks',
-    'inv_gen', 'inv_strings', 'inv_strings_count', 'inv_module_wp'].join(',');
+    'inv_gen', 'inv_strings', 'inv_strings_count'].join(',');
 
   // Same rule as calcMins() in the DGR app: HH:MM to HH:MM, never negative.
   function mins(o) {
@@ -102,12 +98,7 @@
     // Strings actually connected (inv_strings_count) when filled, else the design count
     const sc = Array.isArray(d.inv_strings_count) ? d.inv_strings_count : [];
     const sd = Array.isArray(d.inv_strings) ? d.inv_strings : [];
-    const wp = Array.isArray(d.inv_module_wp) ? d.inv_module_wp : [];
-    const invDc = inv.map((_, i) => {
-      const s = num(sc[i]) || num(sd[i]);
-      const kwStr = MODULES_PER_STRING * (num(wp[i]) || DEFAULT_MODULE_WP) / 1000;
-      return s ? +(s * kwStr).toFixed(2) : null;
-    });
+    const invDc = inv.map((_, i) => { const s = num(sc[i]) || num(sd[i]); return s ? +(s * DC_PER_STRING).toFixed(2) : null; });
     return {
       site: d.site_name, date: d.report_date,
       ac_kw: num(d.ac_capacity_kw), dc_kwp: num(d.dc_capacity_kw), gen_kwh: num(d.total_gen_kwh),

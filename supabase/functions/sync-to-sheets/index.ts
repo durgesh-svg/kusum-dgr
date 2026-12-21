@@ -89,10 +89,6 @@ Deno.serve(async (req) => {
 
       const inv = (d.inv_gen as number[]) || [];
       const sc  = (d.inv_strings_count as (number|string)[]) || [];
-      // A string is 28 modules; its DC follows the module wattage on the report.
-      // Reports filed before that field existed assume 550 Wp, i.e. 15.4 kW.
-      const wp  = (d.inv_module_wp as (number|string)[]) || [];
-      const kwStr = (i: number) => 28 * (parseFloat(String(wp[i])) || 550) / 1000;
 
       // Inv kWh cols (20)
       const invCols = Array.from({ length: 20 }, (_, i) => inv[i] !== undefined ? inv[i] : '');
@@ -100,17 +96,17 @@ Deno.serve(async (req) => {
       // String count cols (20)
       const strCols = Array.from({ length: 20 }, (_, i) => (sc[i] != null && sc[i] !== '') ? sc[i] : '');
 
-      // DC kW cols (20) = strings x 28 modules x module Wp
+      // DC kW cols (20) = strings × 15.4
       const dcCols = Array.from({ length: 20 }, (_, i) => {
         const s = parseFloat(String(sc[i])) || 0;
-        return s > 0 ? +(s * kwStr(i)).toFixed(2) : '';
+        return s > 0 ? +(s * 15.4).toFixed(2) : '';
       });
 
       // DC CUF% cols (20)
       const dcCufArr = Array.from({ length: 20 }, (_, i) => {
         const s   = parseFloat(String(sc[i])) || 0;
         const kwh = parseFloat(String(inv[i])) || 0;
-        const dc  = s > 0 ? +(s * kwStr(i)).toFixed(2) : 0;
+        const dc  = s > 0 ? +(s * 15.4).toFixed(2) : 0;
         return dc > 0 && kwh > 0 ? +(kwh / (dc * 24) * 100).toFixed(2) : 0;
       });
       const maxDcCuf = Math.max(...dcCufArr.filter(v => v > 0), 0);
@@ -120,7 +116,7 @@ Deno.serve(async (req) => {
       const lossCols = Array.from({ length: 20 }, (_, i) => {
         const s   = parseFloat(String(sc[i])) || 0;
         const kwh = parseFloat(String(inv[i])) || 0;
-        const dc  = s > 0 ? +(s * kwStr(i)).toFixed(2) : 0;
+        const dc  = s > 0 ? +(s * 15.4).toFixed(2) : 0;
         const cuf = dcCufArr[i];
         if (!dc || !kwh || !maxDcCuf) return '';
         return +(((maxDcCuf - cuf) * 24 * dc) / kwh).toFixed(2);
@@ -130,7 +126,7 @@ Deno.serve(async (req) => {
       const kwpCols = Array.from({ length: 20 }, (_, i) => {
         const s   = parseFloat(String(sc[i])) || 0;
         const kwh = parseFloat(String(inv[i])) || 0;
-        const dc  = s > 0 ? +(s * kwStr(i)).toFixed(2) : 0;
+        const dc  = s > 0 ? +(s * 15.4).toFixed(2) : 0;
         return dc > 0 && kwh > 0 ? +(kwh / dc).toFixed(2) : '';
       });
 
