@@ -360,6 +360,13 @@ body.modal-open{overflow:hidden}
 /* ── Layout helpers ── */
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
+/* Two entered figures plus one derived from them. Three across is too tight on
+   a phone, so the pair sits on one row and the derived field takes the next. */
+.grid-pair{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
+@media(max-width:540px){
+  .grid-pair{grid-template-columns:1fr 1fr}
+  .grid-pair > :last-child{grid-column:1/-1}
+}
 .flex-between{display:flex;justify-content:space-between;align-items:center}
 .flex-center{display:flex;align-items:center}
 .gap-4px{gap:4px}.gap-6{gap:6px}.gap-8{gap:8px}
@@ -521,7 +528,7 @@ body.modal-open{overflow:hidden}
 /* ── DC Performance table ── */
 .inv-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px}
 .inv-table{min-width:620px;display:flex;flex-direction:column}
-.inv-row{display:grid;grid-template-columns:26px minmax(80px,1fr) 54px 48px 54px 58px 72px 56px;align-items:center;gap:4px 6px;padding:3px 4px;border-radius:6px;transition:background .2s ease;margin-bottom:2px}
+.inv-row{display:grid;grid-template-columns:26px minmax(80px,1fr) 54px 48px 54px 56px 58px 72px;align-items:center;gap:4px 6px;padding:3px 4px;border-radius:6px;transition:background .2s ease;margin-bottom:2px}
 .inv-row-header{border-bottom:1.5px solid var(--border);padding-bottom:5px;margin-bottom:3px}
 .inv-row:not(.inv-row-header):hover{background:rgba(0,0,0,.025)}
 .inv-row-best{background:rgba(22,163,74,.08);border-left:3px solid var(--green)}
@@ -529,6 +536,7 @@ body.modal-open{overflow:hidden}
 .inv-row-best:hover{background:rgba(22,163,74,.12)!important}
 .inv-row-worst:hover{background:rgba(185,28,28,.11)!important}
 .inv-dc-cap,.inv-dc-cuf,.inv-loss{font-size:11px;font-weight:600;text-align:right}
+.inv-ilabel{display:none}
 .inv-dc-cap{color:var(--blue)}
 .inv-dc-cuf{color:var(--green-dark)}
 .inv-loss{color:var(--amber)}
@@ -541,16 +549,18 @@ body.modal-open{overflow:hidden}
 @media(max-width:540px){
   .inv-table-wrap{overflow-x:visible;margin:0}
   .inv-table{min-width:unset}
-  .inv-row-header{display:none}
   .inv-row{
     display:grid;
-    grid-template-columns:28px 1fr 80px;
-    grid-template-rows:auto auto;
+    grid-template-columns:28px 1fr 62px 62px;
+    grid-template-rows:auto auto auto;
     gap:6px 8px;
     padding:8px 10px;
     border:1px solid var(--border);border-radius:8px;
     margin-bottom:6px;background:var(--card-bg)
   }
+  /* Must come after .inv-row: the header carries both classes, so the rule
+     written later wins and `display:none` only takes effect from here. */
+  .inv-row-header{display:none}
   .inv-row-best{border-left:3px solid var(--green);background:rgba(22,163,74,.06)}
   .inv-row-worst{border-left:3px solid var(--red-border);background:rgba(185,28,28,.05)}
   /* hide desktop-only columns */
@@ -559,16 +569,24 @@ body.modal-open{overflow:hidden}
   .inv-row .inv-dc-cap,
   .inv-row .inv-dc-cuf,
   .inv-row .inv-loss{display:none}
-  /* inv number: row1 col1 */
-  .inv-row .inv-num{grid-column:1;grid-row:1;align-self:center}
-  /* kwh input: row1 col2 */
-  .inv-row input[type=number]:first-of-type{grid-column:2;grid-row:1}
-  /* strings input: row1 col3 */
-  .inv-row input[id^="s2sc"]{grid-column:3;grid-row:1}
-  /* stats strip: row2 spans all 3 cols */
+  /* row1: captions over each input */
+  .inv-ilabel{
+    display:block;font-size:9px;font-weight:700;letter-spacing:.04em;
+    text-transform:uppercase;color:var(--text-muted);grid-row:1;
+    align-self:end;line-height:1.2
+  }
+  .inv-ilabel[data-for="kwh"]{grid-column:2}
+  .inv-ilabel[data-for="str"]{grid-column:3;text-align:center}
+  .inv-ilabel[data-for="wp"]{grid-column:4;text-align:center}
+  /* row2: the inputs */
+  .inv-row .inv-num{grid-column:1;grid-row:2;align-self:center}
+  .inv-row input[type=number]:first-of-type{grid-column:2;grid-row:2}
+  .inv-row input[id^="s2sc"]{grid-column:3;grid-row:2}
+  .inv-row input[id^="s2wp"]{grid-column:4;grid-row:2}
+  /* row3: stats strip spans every col */
   .inv-row .inv-stats-row{
     display:flex!important;
-    grid-column:1/-1;grid-row:2;
+    grid-column:1/-1;grid-row:3;
     border-top:1px solid var(--border);
     padding-top:6px;margin-top:0;
     gap:0;width:100%
