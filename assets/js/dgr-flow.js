@@ -552,7 +552,15 @@ function validateReport(screen){
     if(o.to<=o.from)err(4,`${label} ${i+1}: khatam hone ka time (${to12h(o.to)}) shuru hone ke time (${to12h(o.from)}) se pehle hai. AM/PM check karo.`);
     if(!o[need])err(4,`${label} ${i+1}: ${needLabel} select karo.`);
   });
-  if(formData.grid_outage)win(formData.grid_outage_details||[],'Grid outage','reason','reason');
+  if(formData.grid_outage){
+    win(formData.grid_outage_details||[],'Grid outage','reason','reason');
+    (formData.grid_outage_details||[]).forEach((o,i)=>{
+      if(!o.from||!o.to)return;
+      const lo=`${String(GRID_HOUR_FROM).padStart(2,'0')}:00`, hi=`${String(GRID_HOUR_TO).padStart(2,'0')}:00`;
+      if(o.from<lo||o.to>hi)
+        err(4,`Grid outage ${i+1}: ${to12h(o.from)}\u2013${to12h(o.to)} generating hours ke bahar hai. Sirf ${to12h(lo)} se ${to12h(hi)} ke beech ka hissa likho.`);
+    });
+  }
   if(formData.plant_outage)win(formData.plant_outage_details||[],'Plant fault','fault_code','fault code');
   // Screen 6: grass cutting — both figures are required; 0 cleaned is a valid
   // answer (nothing cut today), an empty box is not.
@@ -1122,14 +1130,27 @@ function to12h(hhmm){
 function hourLabel(H){
   return `${H%12===0?12:H%12} ${H<12?'AM':'PM'}`;
 }
+// Grid outage is limited to generating hours. The limit is applied by leaving
+// the other hours out of the list rather than by rejecting them afterwards:
+// there is then nothing to get wrong and no error to read. A time already
+// recorded outside the window keeps its own option so an old draft is shown as
+// it was saved rather than silently moved.
+const GRID_HOUR_FROM=8, GRID_HOUR_TO=18;   // 8 AM to 6 PM
 function timePicker(kind,idx,field,val){
+  const bound=kind==='grid';
   const p=String(val||'').split(':');
   const curH=Number.isFinite(parseInt(p[0],10))?parseInt(p[0],10):null;
   const curM=p[1]?String(parseInt(p[1],10)).padStart(2,'0'):'';
+  let hours=Array.from({length:24},(_,H)=>H);
+  if(bound){
+    hours=hours.filter(H=>H>=GRID_HOUR_FROM&&H<=GRID_HOUR_TO);
+    if(curH!==null&&hours.indexOf(curH)<0)hours=hours.concat([curH]).sort((a,b)=>a-b);
+  }
   const hOpts=['<option value="">-- ghanta --</option>'].concat(
-    Array.from({length:24},(_,H)=>
-      `<option value="${H}"${curH===H?' selected':''}>${hourLabel(H)}</option>`)).join('');
+    hours.map(H=>`<option value="${H}"${curH===H?' selected':''}>${hourLabel(H)}</option>`)).join('');
   let mins=Array.from({length:12},(_,k)=>String(k*5).padStart(2,'0'));
+  // 6 PM is the edge of the window, so nothing past 6:00 PM on that hour
+  if(bound&&curH===GRID_HOUR_TO)mins=['00'];
   if(curM&&mins.indexOf(curM)<0)mins=mins.concat([curM]).sort();
   const mOpts=['<option value="">-- min --</option>'].concat(
     mins.map(m=>`<option value="${m}"${curM===m?' selected':''}>${m} min</option>`)).join('');
@@ -1147,6 +1168,7 @@ function setOutageTime(kind,idx,field,part,val){
   let M=p[1]?parseInt(p[1],10):0;
   if(part==='h')H=val===''?null:parseInt(val,10);
   if(part==='m')M=val===''?0:parseInt(val,10);
+  if(kind==='grid'&&H===GRID_HOUR_TO)M=0;
   // The hour alone is a usable time; minutes default to the top of the hour.
   o[field]=(H===null||!Number.isFinite(H))?'':`${String(H).padStart(2,'0')}:${String(M||0).padStart(2,'0')}`;
   buildScreen4();
