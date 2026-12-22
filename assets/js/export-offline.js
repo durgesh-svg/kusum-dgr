@@ -9,19 +9,23 @@ function formatDgrRowForSheet(d){
   const plantFaults=(d.plant_outage_details||[]).map(o=>o.fault_code||'').filter(Boolean).join('; ');
   const inv=d.inv_gen||[];
   const sc=d.inv_strings_count||[];
+  // Per-inverter DC follows the module wattage the engineer entered; older rows
+  // have none, so they fall back to the 550 Wp this used to assume.
+  const wp=d.inv_module_wp||[];
+  const kwStr=i=>MODULES_PER_STRING*(parseFloat(wp[i])||DEFAULT_MODULE_WP)/1000;
   const invCols=Array.from({length:20},(_,i)=>inv[i]!==undefined?inv[i]:'');
 
   // Per-inverter DC performance columns (up to 20)
   const strCols=Array.from({length:20},(_,i)=>sc[i]!=null&&sc[i]!==''?sc[i]:'');
   const dcCols=Array.from({length:20},(_,i)=>{
     const s=parseFloat(sc[i])||0;
-    return s>0?+(s*15.4).toFixed(2):'';
+    return s>0?+(s*kwStr(i)).toFixed(2):'';
   });
   // Find max DC CUF for loss calc
   const dcCufArr=Array.from({length:20},(_,i)=>{
     const s=parseFloat(sc[i])||0;
     const kwh=parseFloat(inv[i])||0;
-    const dc=s>0?+(s*15.4).toFixed(2):0;
+    const dc=s>0?+(s*kwStr(i)).toFixed(2):0;
     return dc>0&&kwh>0?+(kwh/(dc*24)*100).toFixed(2):0;
   });
   const maxDcCuf=Math.max(...dcCufArr.filter(v=>v>0),0);
@@ -29,7 +33,7 @@ function formatDgrRowForSheet(d){
   const lossCols=Array.from({length:20},(_,i)=>{
     const s=parseFloat(sc[i])||0;
     const kwh=parseFloat(inv[i])||0;
-    const dc=s>0?+(s*15.4).toFixed(2):0;
+    const dc=s>0?+(s*kwStr(i)).toFixed(2):0;
     const cuf=dcCufArr[i];
     if(!dc||!kwh||!maxDcCuf)return'';
     return+(((maxDcCuf-cuf)*24*dc)/kwh).toFixed(2);
@@ -37,7 +41,7 @@ function formatDgrRowForSheet(d){
   const kwpCols=Array.from({length:20},(_,i)=>{
     const s=parseFloat(sc[i])||0;
     const kwh=parseFloat(inv[i])||0;
-    const dc=s>0?+(s*15.4).toFixed(2):0;
+    const dc=s>0?+(s*kwStr(i)).toFixed(2):0;
     return dc>0&&kwh>0?+(kwh/dc).toFixed(2):'';
   });
 

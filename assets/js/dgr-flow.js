@@ -285,10 +285,13 @@ function startDGR(siteName){
     // Inverter
     inv_gen:new Array(n).fill(0),
     inv_strings_count:new Array(n).fill(''),
+    inv_module_wp:new Array(n).fill(''),
     inv_modules_cleaned:new Array(n).fill(null).map(()=>({cleaned:'',total:''})),
     total_gen_kwh:0,
     // Performance
     peak_radiation_wm2:null,poa_kwh_m2:null,peak_power_kwh:null,
+    poa_missing_reason:'',
+    late_reason:'',
     dc_cuf_pct:0,ac_cuf_pct:0,pr_pct:0,
     // Grid outage
     grid_outage:false,
@@ -306,6 +309,8 @@ function startDGR(siteName){
     cleaning_c2_status:'not-started',cleaning_c2_tds:null,
     cleaning_c3_status:'not-started',cleaning_c3_tds:null,
     modules_cleaned_today:null,modules_total:null,
+    grass_rows_cleaned:null,grass_rows_uncleaned:null,grass_rows_total:null,
+    cameras_total:null,cameras_working:null,cameras_not_working:null,
     // Weather
     // Rejection flags — cleared for fresh DGR
     _isRejectedEdit:false,_rejectionNote:'',_reviewedBy:'',
@@ -348,6 +353,7 @@ async function editSubmission(id){
       strings_per_inv:(data.inv_strings||site?.strings_per_inv||[]),
       inv_gen:Array.isArray(data.inv_gen)?data.inv_gen:new Array(n).fill(0),
       inv_strings_count:Array.isArray(data.inv_strings_count)?data.inv_strings_count:new Array(n).fill(''),
+      inv_module_wp:Array.isArray(data.inv_module_wp)&&data.inv_module_wp.length?data.inv_module_wp:new Array(n).fill(''),
       inv_modules_cleaned:Array.isArray(data.inv_modules_cleaned)?data.inv_modules_cleaned:new Array(n).fill(null).map(()=>({cleaned:'',total:''})),
       grid_outage_details:Array.isArray(data.grid_outage_details)?data.grid_outage_details:[],
       plant_outage_details:Array.isArray(data.plant_outage_details)?data.plant_outage_details:[],
@@ -473,7 +479,34 @@ const VAL_MAX_SY=8;        // kWh per kWp per day, site and inverter
 const VAL_MAX_POA=10;      // kWh/m² per day
 const VAL_MAX_PEAK=1500;   // W/m²
 const VAL_MAX_TEMP=120;    // °C, transformer winding or oil
-const VAL_KW_PER_STRING=15.4;
+// A grid outage only costs generation while the sun is up, so a window outside
+// these hours is a wrong entry rather than a real loss.
+// A string is MODULES_PER_STRING modules in series, so its DC rating follows the
+// module wattage. That used to be frozen at 15.4 kW (28 x 550 Wp), which is right
+// for most sites but wrong wherever the modules are not 550 Wp — Ratnania Cohra
+// runs 740 Wp, Bidasar 691 Wp. The engineer now enters the wattage per inverter.
+// NOTE: MODULES_PER_STRING stays fixed at 28. It is not 28 everywhere (Bidasar is
+// ~22, Ratnania Cohra ~21), so those two sites still compute a wrong DC.
+const MODULES_PER_STRING=28;
+const VAL_MIN_WP=100, VAL_MAX_WP=1000;
+// 550 is NOT an entry-time default. The box starts empty and the engineer has to
+// fill it, because a site running 540 Wp would otherwise be filed as 550 forever
+// by anyone who just tapped past a pre-filled box. This constant survives only as
+// the historical fallback for reports written before the field existed, which is
+// what export-offline.js, overview.js, sync-to-sheets and the dashboard use it for.
+const DEFAULT_MODULE_WP=550;
+// 0 when the wattage has not been entered, so DC and CUF show as em dash rather
+// than as a number computed from a wattage nobody supplied.
+function kwPerString(wp){
+  const w=parseFloat(wp);
+  if(!Number.isFinite(w)||w<VAL_MIN_WP||w>VAL_MAX_WP)return 0;
+  return MODULES_PER_STRING*w/1000;
+}
+function invModuleWp(i){
+  const a=formData.inv_module_wp||[];
+  const w=parseFloat(a[i]);
+  return Number.isFinite(w)?w:0;
+}
 function validateReport(screen){
   const errors=[],warnings=[];
   const err=(s,msg)=>{if(!screen||screen===s)errors.push({screen:s,msg});};
@@ -481,23 +514,38 @@ function validateReport(screen){
   const n=parseInt(formData.inverter_count,10)||0;
   const gen=formData.inv_gen||[], sc=formData.inv_strings_count||[], design=formData.strings_per_inv||[];
   // Screen 2: inverters
-  let over=[];
+  let over=[], noWp=[];
   for(let i=0;i<n;i++){
     const g=parseFloat(gen[i])||0, s=parseFloat(sc[i])||0;
     if(g<0)err(2,`Inverter ${i+1}: generation minus me nahi ho sakti.`);
-    if(s>0&&g>s*VAL_KW_PER_STRING*VAL_MAX_SY)
-      err(2,`Inverter ${i+1}: ${g.toLocaleString('en-IN')} kWh bahut zyada hai. ${s} string se ek din me zyada se zyada ${Math.round(s*VAL_KW_PER_STRING*VAL_MAX_SY).toLocaleString('en-IN')} kWh hi banti hai. kWh ya string ka number check karo.`);
+    const kwStr=kwPerString(invModuleWp(i));
+    if(kwStr<=0)noWp.push(i+1);
+    if(kwStr>0&&s>0&&g>s*kwStr*VAL_MAX_SY)
+      err(2,`Inverter ${i+1}: ${g.toLocaleString('en-IN')} kWh bahut zyada hai. ${s} string se ek din me zyada se zyada ${Math.round(s*kwStr*VAL_MAX_SY).toLocaleString('en-IN')} kWh hi banti hai. kWh ya string ka number check karo.`);
     if(s>0&&design[i]>0&&s>design[i])over.push(`${i+1} (${s} of ${design[i]})`);
   }
   const dc=parseFloat(formData.dc_capacity_kw)||0, total=parseFloat(formData.total_gen_kwh)||0;
   if(dc>0&&total>dc*VAL_MAX_SY)
     err(2,`Total ${total.toLocaleString('en-IN')} kWh bahut zyada hai. ${dc.toLocaleString('en-IN')} kW ke plant se ek din me zyada se zyada ${Math.round(dc*VAL_MAX_SY).toLocaleString('en-IN')} kWh hi banti hai.`);
+  if(noWp.length)err(2,`Inverter ${noWp.join(', ')} pe module ki watt (Wp) daalo \u2014 ${VAL_MIN_WP} se ${VAL_MAX_WP} ke beech.`);
   if(over.length)warn('strings_over',`Inverter ${over.join(', ')} pe string design se zyada hain. Number sahi hai to tick karke aage badho.`);
+  // Screen 1: a late report has to say why
+  const lk=lateKind();
+  if(lk){
+    const lr=(formData.late_reason||'').trim();
+    if(!lr)err(1,lk==='past'
+      ? 'Ye report purani date ki hai. Kyun late hui, wo likho.'
+      : 'Shaam 6 se 10 baje ka time nikal gaya. Kyun late hui, wo likho.');
+  }
   // Screen 3: performance
   const pr=parseFloat(formData.pr_pct)||0, poa=parseFloat(formData.poa_kwh_m2)||0, peak=parseFloat(formData.peak_radiation_wm2)||0;
-  if(pr>100)err(3,`PR ${pr}% aa raha hai, jo 100% se upar nahi ho sakta. Ya to POA (${poa} kWh/m²) galat hai ya generation. POA dobara padho.`);
-  if(poa>VAL_MAX_POA)err(3,`POA ${poa} kWh/m² ek din me ho hi nahi sakti (zyada se zyada ${VAL_MAX_POA}). kWh/m² daalo, W/m² nahi.`);
-  if(peak>VAL_MAX_PEAK)err(3,`Peak radiation ${peak} W/m² bahut zyada hai (zyada se zyada ${VAL_MAX_PEAK}). Reading dobara dekho.`);
+  if(pr>100)err(3,`PR ${pr}% aa raha hai, jo 100% se upar nahi ho sakta. Ya to POA (${poa} kWh/m\u00b2) galat hai ya generation. POA dobara padho.`);
+  if(poa>VAL_MAX_POA)err(3,`POA ${poa} kWh/m\u00b2 ek din me ho hi nahi sakti (zyada se zyada ${VAL_MAX_POA}). kWh/m\u00b2 daalo, W/m\u00b2 nahi.`);
+  if(poa<=0){
+    const r=(formData.poa_missing_reason||'').replace(/^Other:\s*/,'').trim();
+    if(!r)err(3,'POA khaali hai. Ya to reading daalo, ya reason chuno ki kyun nahi mili.');
+  }
+  if(peak>VAL_MAX_PEAK)err(3,`Peak radiation ${peak} W/m\u00b2 bahut zyada hai (zyada se zyada ${VAL_MAX_PEAK}). Reading dobara dekho.`);
   // Screen 4: outage windows
   const win=(list,label,need,needLabel)=>list.forEach((o,i)=>{
     if(!o.from||!o.to){err(4,`${label} ${i+1}: "Kab se" aur "Kab tak" dono ka time daalo.`);return;}
@@ -506,10 +554,22 @@ function validateReport(screen){
   });
   if(formData.grid_outage)win(formData.grid_outage_details||[],'Grid outage','reason','reason');
   if(formData.plant_outage)win(formData.plant_outage_details||[],'Plant fault','fault_code','fault code');
+  // Screen 6: grass cutting — both figures are required; 0 cleaned is a valid
+  // answer (nothing cut today), an empty box is not.
+  const grT=parseInt(formData.grass_rows_total,10);
+  const grC=parseInt(formData.grass_rows_cleaned,10);
+  if(!Number.isFinite(grT)||grT<=0)err(6,'Grass cutting: site pe total kitni row hain, wo daalo.');
+  if(!Number.isFinite(grC)||grC<0)err(6,'Grass cutting: kitni row saaf hui wo daalo (ek bhi nahi to 0).');
+  else if(Number.isFinite(grT)&&grT>0&&grC>grT)err(6,`Grass cutting: ${grC} row saaf batai hain par total ${grT} hi hain. Number check karo.`);
   // Screen 5: transformer
   const wti=parseFloat(formData.wti_c)||0, oti=parseFloat(formData.oti_c)||0;
-  if(wti>VAL_MAX_TEMP)err(5,`WTI ${wti}°C hai. Koi transformer ${VAL_MAX_TEMP}°C se upar nahi chalta — reading dobara dekho.`);
-  if(oti>VAL_MAX_TEMP)err(5,`OTI ${oti}°C hai. Koi transformer ${VAL_MAX_TEMP}°C se upar nahi chalta — reading dobara dekho.`);
+  if(wti>VAL_MAX_TEMP)err(5,`WTI ${wti}\u00b0C hai. Koi transformer ${VAL_MAX_TEMP}\u00b0C se upar nahi chalta \u2014 reading dobara dekho.`);
+  if(oti>VAL_MAX_TEMP)err(5,`OTI ${oti}\u00b0C hai. Koi transformer ${VAL_MAX_TEMP}\u00b0C se upar nahi chalta \u2014 reading dobara dekho.`);
+  // Cameras: both figures required; 0 working is a valid answer, blank is not.
+  const cT=parseInt(formData.cameras_total,10), cW=parseInt(formData.cameras_working,10);
+  if(!Number.isFinite(cT)||cT<=0)err(5,'Camera: site pe total kitne camera hain, wo daalo.');
+  if(!Number.isFinite(cW)||cW<0)err(5,'Camera: kitne chalu hain wo daalo (ek bhi nahi to 0).');
+  else if(Number.isFinite(cT)&&cT>0&&cW>cT)err(5,`Camera: ${cW} chalu bataye hain par total ${cT} hi hain. Number check karo.`);
   return{errors,warnings};
 }
 // Shows the current screen's errors at its top; true when the screen may advance
@@ -528,7 +588,7 @@ function showScreenErrors(screen){
 }
 
 function goNext(){
-  if(currentScreen>=2&&currentScreen<=5&&!showScreenErrors(currentScreen))return;
+  if(currentScreen>=1&&currentScreen<=6&&!showScreenErrors(currentScreen))return;
   if(currentScreen===1){
     // Time restriction: block today before 6 PM (Feature 1)
     const todayStr=new Date().toISOString().split('T')[0];
@@ -540,6 +600,34 @@ function goNext(){
   }
   if(currentScreen===9){submitReport();return;}
   if(currentScreen<10)goToScreen(currentScreen+1);
+}
+// ── Submission window ───────────────────────────────────────────────────────
+// A day's DGR belongs in the 18:00–22:00 slot after that day's generation is in.
+// Earlier is blocked outright. Later, or for a past date, is still allowed but
+// has to carry a reason, so the habit forms without stranding anyone at night.
+// GRACE_UNTIL is the date up to which the screen also warns that this will
+// tighten to an approval; drop or move it from dgr_settings.late_grace_until.
+const SUBMIT_OPEN_HOUR=18;
+const SUBMIT_CLOSE_HOUR=22;
+function graceUntil(){
+  const v=(appSettings&&appSettings.late_grace_until)||'';
+  return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:'';
+}
+function graceDaysLeft(){
+  const g=graceUntil();if(!g)return 0;
+  const d=Math.ceil((new Date(g+'T23:59:59')-new Date())/86400000);
+  return d>0?d:0;
+}
+// Why this report counts as late, or '' when it is on time.
+function lateKind(){
+  const today=new Date().toISOString().split('T')[0];
+  if(!formData.report_date)return '';
+  if(formData.report_date<today)return 'past';
+  if(formData.report_date===today&&new Date().getHours()>=SUBMIT_CLOSE_HOUR)return 'after_hours';
+  return '';
+}
+function onLateReason(v){
+  formData.late_reason=(v||'').trim();
 }
 // SCREEN 1: SITE & DATE
 function buildScreen1(){
@@ -553,6 +641,9 @@ function buildScreen1(){
   const nowMin=new Date().getMinutes();
   const timeBlocked=isToday&&nowHour<18;
   const timeStr=`${String(nowHour).padStart(2,'0')}:${String(nowMin).padStart(2,'0')}`;
+  const lateK=timeBlocked?'':lateKind();
+  const lateReason=formData.late_reason||'';
+  const graceLeft=graceDaysLeft();
 
   // ── Rejection edit mode (Feature 3) ──────────────────────────────────────
   const isRejEdit=!!(formData._isRejectedEdit);
@@ -570,9 +661,24 @@ function buildScreen1(){
     </div>`:''}
     ${timeBlocked?`
     <div id="s1TimeBanner" style="background:var(--red-light);border:1.5px solid var(--red-border);border-radius:10px;padding:10px 14px;margin-bottom:10px">
-      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:2px">⏰ Submission not allowed yet</div>
-      <div style="font-size:11px;color:var(--red)">DGR for today can only be submitted after 6:00 PM</div>
-      <div style="font-size:10px;color:var(--red);margin-top:4px">Current time: ${timeStr} · Select a past date to submit earlier</div>
+      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:2px">⏰ Abhi submit nahi kar sakte</div>
+      <div style="font-size:11px;color:var(--red)">Aaj ki DGR shaam 6 baje ke baad hi bhari ja sakti hai</div>
+      <div style="font-size:10px;color:var(--red);margin-top:4px">Abhi ${to12h(timeStr)} ho rahe hain · pichhli date chunoge to abhi bhar sakte ho</div>
+    </div>`:''}
+    ${lateK?`
+    <div style="background:var(--amber-light,#fef3c7);border:1.5px solid var(--amber,#f59e0b);border-radius:10px;padding:10px 14px;margin-bottom:10px">
+      <div style="font-size:12px;font-weight:700;color:#92400e;margin-bottom:2px">⏱ Ye report late hai</div>
+      <div style="font-size:11px;color:#92400e">${lateK==='past'
+        ? `Ye ${new Date(formData.report_date+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'})} ki hai, aaj ki nahi. Us din ka time shaam 6 se 10 tak tha.`
+        : `Raat 10 baje time khatam ho gaya tha. Abhi ${to12h(timeStr)} ho rahe hain.`}</div>
+      <div style="margin-top:8px">
+        <label style="color:#92400e">Late kyun hui? <span style="color:var(--red)">*</span></label>
+        <input type="text" id="s1LateReason" value="${escHtml(lateReason)}" placeholder="Reason likho"
+          style="width:100%" onchange="onLateReason(this.value)">
+      </div>
+      ${graceLeft>0?`<div style="font-size:10px;color:#92400e;margin-top:8px;font-weight:600">
+        ${graceLeft} din baaki &mdash; uske baad late report ke liye sirf reason kaafi nahi, manager se approval lena padega.
+      </div>`:''}
     </div>`:''}
     <div class="card">
       <div class="card-title">Site details</div>
@@ -654,7 +760,7 @@ function calcDCPerf(n){
   for(let i=0;i<n;i++){
     const sc=parseFloat(scArr[i])||0;
     const kwh=parseFloat(genArr[i])||0;
-    const dc=sc>0?+(sc*15.4).toFixed(2):0;
+    const dc=sc>0?+(sc*kwPerString(invModuleWp(i))).toFixed(2):0;
     const dcCuf=dc>0&&kwh>0?+((kwh/(dc*24))*100).toFixed(2):0;
     results.push({sc,kwh,dc,dcCuf,loss:null,isBest:false,isWorst:false});
   }
@@ -704,31 +810,23 @@ function updateDCPerfDisplay(n){
     const row=document.getElementById('invRow'+i);
     const dcEl=document.getElementById('s2dc'+i);
     const cufEl=document.getElementById('s2cuf'+i);
-    const lossEl=document.getElementById('s2loss'+i);
     // mobile elements
     const mobDc=document.getElementById('s2mob_dc'+i);
     const mobCuf=document.getElementById('s2mob_cuf'+i);
-    const mobLoss=document.getElementById('s2mob_loss'+i);
     const mobSy=document.getElementById('s2mob_sy'+i);
     if(row){
-      row.className='inv-row'+(p.isBest?' inv-row-best':p.isWorst?' inv-row-worst':'');
+      // Keep the rejection field-note highlight; it is not a performance class.
+      const noted=!!((formData._fieldNotes||{})['inv_'+i]);
+      row.className='inv-row'+(noted?' inv-row-worst':'');
     }
     // desktop updates
     if(dcEl)dcEl.textContent=p.dc>0?p.dc+' kW':'—';
-    if(cufEl){
-      if(p.dcCuf>0){
-        const badge=p.isBest?'<span class="perf-badge perf-badge-best">Best Performance</span>':
-                    p.isWorst?'<span class="perf-badge perf-badge-worst">Lowest Performance</span>':'';
-        cufEl.innerHTML=p.dcCuf+'%'+badge;
-      } else cufEl.textContent='—';
-    }
-    if(lossEl)lossEl.innerHTML=getLossHtml(p.loss);
+    if(cufEl)cufEl.textContent=p.dcCuf>0?p.dcCuf+'%':'—';
     const syEl=document.getElementById('s2sy'+i);
     if(syEl)syEl.textContent=p.dc>0?(p.kwh/p.dc).toFixed(2):'—';
     // mobile updates
     if(mobDc)mobDc.textContent=p.dc>0?p.dc+' kW':'—';
     if(mobCuf)mobCuf.textContent=p.dcCuf>0?p.dcCuf+'%':'—';
-    if(mobLoss)mobLoss.innerHTML=getLossHtml(p.loss);
     if(mobSy)mobSy.textContent=p.dc>0?(p.kwh/p.dc).toFixed(2):'—';
   });
 }
@@ -772,6 +870,8 @@ function buildScreen2(){
     formData.inv_modules_cleaned=new Array(n).fill(null).map(()=>({cleaned:'',total:''}));
   if(!Array.isArray(formData.inv_strings_count)||formData.inv_strings_count.length!==n)
     formData.inv_strings_count=new Array(n).fill('');
+  if(!Array.isArray(formData.inv_module_wp)||formData.inv_module_wp.length!==n)
+    formData.inv_module_wp=new Array(n).fill('');
   const dc=formData.dc_capacity_kw||0;
   const invKwp=dc>0&&n>0?dc/n:0;
   const dcPerf=calcDCPerf(n);
@@ -785,17 +885,17 @@ function buildScreen2(){
     const perStr=s>0?(gen/s).toFixed(1):'—';
     const isZero=gen===0;
     const invNote=(formData._fieldNotes||{})['inv_'+i]||'';
-    const rowCls=invNote?' inv-row-worst':(p.isBest?' inv-row-best':p.isWorst?' inv-row-worst':'');
+    const rowCls=invNote?' inv-row-worst':'';
     const scVal=formData.inv_strings_count[i];
-    let cufHtml='—';
-    if(p.dcCuf>0){
-      const badge=p.isBest?'<span class="perf-badge perf-badge-best">Best Performance</span>':
-                  p.isWorst?'<span class="perf-badge perf-badge-worst">Lowest Performance</span>':'';
-      cufHtml=p.dcCuf+'%'+badge;
-    }
+    const cufHtml=p.dcCuf>0?p.dcCuf+'%':'—';
     rows+=`
       <div class="inv-row${rowCls}" id="invRow${i}" style="${invNote?'border:1.5px solid var(--red-border);border-radius:6px 6px 0 0;':''}">
         <div class="inv-num${isZero?' err':''}">${i+1}</div>
+        <!-- phone-only captions: the header row is hidden there, so three bare
+             boxes (1758 / 26 / 550) would otherwise be unlabelled -->
+        <span class="inv-ilabel" data-for="kwh">kWh</span>
+        <span class="inv-ilabel" data-for="str">Strings</span>
+        <span class="inv-ilabel" data-for="wp">Module Wp</span>
         <input type="number" inputmode="decimal" value="${gen||''}" placeholder="Enter kWh"
           class="${isZero?'input-err':''}" style="font-size:12px;padding:6px 8px"
           onchange="onInvGen(${i},this.value)">
@@ -804,16 +904,19 @@ function buildScreen2(){
         <input type="number" inputmode="numeric" min="1" max="30" id="s2sc${i}" value="${scVal||''}" placeholder="Strings"
           style="font-size:11px;padding:5px 4px;text-align:center"
           onchange="onStringCount(${i},this.value)">
+        <input type="number" inputmode="numeric" min="${VAL_MIN_WP}" max="${VAL_MAX_WP}" step="1" id="s2wp${i}" value="${formData.inv_module_wp[i]||''}" placeholder="Wp"
+          class="${kwPerString(formData.inv_module_wp[i])>0?'':'input-err'}"
+          style="font-size:11px;padding:5px 4px;text-align:center"
+          onchange="onModuleWp(${i},this.value)">
         <div class="inv-dc-cap" id="s2dc${i}">${p.dc>0?p.dc+' kW':'—'}</div>
         <div class="inv-dc-cuf" id="s2cuf${i}">${cufHtml}</div>
-        <div class="inv-loss" id="s2loss${i}">${getLossHtml(p.loss)}</div>
         <!-- mobile stats strip -->
         <div class="inv-stats-row" style="display:none" id="s2mob${i}">
           <div class="inv-stat-item"><span class="inv-stat-label">kWh/kWp</span><span class="inv-stat-value" id="s2mob_sy${i}">${sy}</span></div>
           <div class="inv-stat-item"><span class="inv-stat-label">kWh/str</span><span class="inv-stat-value" style="color:var(--gray)">${perStr}</span></div>
+          <div class="inv-stat-item"><span class="inv-stat-label">kW/str</span><span class="inv-stat-value" id="s2mob_kws${i}">${kwStrText(invModuleWp(i))}</span></div>
           <div class="inv-stat-item"><span class="inv-stat-label">DC kW</span><span class="inv-stat-value" style="color:var(--blue)" id="s2mob_dc${i}">${p.dc>0?p.dc:'—'}</span></div>
           <div class="inv-stat-item"><span class="inv-stat-label">DC CUF%</span><span class="inv-stat-value" style="color:var(--green-dark)" id="s2mob_cuf${i}">${p.dcCuf>0?p.dcCuf+'%':'—'}</span></div>
-          <div class="inv-stat-item"><span class="inv-stat-label">Loss</span><span class="inv-stat-value" id="s2mob_loss${i}">${getLossHtml(p.loss)}</span></div>
         </div>
       </div>
       ${invNote?`<div style="background:var(--red-light);border:1.5px solid var(--red-border);border-top:none;border-radius:0 0 6px 6px;padding:5px 10px;font-size:11px;color:var(--red);font-weight:600;margin-bottom:4px">❌ ${escHtml(invNote)}</div>`:''}`;
@@ -848,9 +951,9 @@ function buildScreen2(){
             <div class="inv-header" style="text-align:right">kWh/kWp</div>
             <div class="inv-header" style="text-align:right">kWh/str</div>
             <div class="inv-header" style="text-align:center">Strings</div>
+            <div class="inv-header" style="text-align:center">Module Wp</div>
             <div class="inv-header" style="text-align:right">DC kW</div>
             <div class="inv-header" style="text-align:right">DC CUF%</div>
-            <div class="inv-header" style="text-align:right">Loss</div>
           </div>
           ${rows}
         </div>
@@ -882,24 +985,65 @@ function onInvGen(idx,val){
   const s=strs[idx]||0;
   const gen=formData.inv_gen[idx];
   const _sc=parseFloat((formData.inv_strings_count||[])[idx])||0;
-  const _perInvDc=_sc>0?+(_sc*15.4).toFixed(2):0;
+  const _perInvDc=_sc>0?+(_sc*kwPerString(invModuleWp(idx))).toFixed(2):0;
   const syEl=document.getElementById('s2sy'+idx);
   if(syEl)syEl.textContent=_perInvDc>0?(gen/_perInvDc).toFixed(2):'—';
   const psEl=document.getElementById('s2ps'+idx);
   if(psEl)psEl.textContent=s>0?(gen/s).toFixed(1):'—';
   updateDCPerfDisplay(formData.inverter_count||1);
 }
+// Module wattage for one inverter. A blank or out-of-range box stays as the
+// engineer left it — it is not quietly rewritten to a default. Screen 2 will not
+// advance until every inverter has one, so the gap is caught rather than guessed.
+function onModuleWp(idx,val){
+  if(!Array.isArray(formData.inv_module_wp))formData.inv_module_wp=[];
+  const v=parseFloat(val);
+  formData.inv_module_wp[idx]=(Number.isFinite(v)&&v>=VAL_MIN_WP&&v<=VAL_MAX_WP)?v:'';
+  const inp=document.getElementById('s2wp'+idx);
+  if(inp)inp.classList.toggle('input-err',!(kwPerString(formData.inv_module_wp[idx])>0));
+  const kws=document.getElementById('s2mob_kws'+idx);
+  if(kws)kws.textContent=kwStrText(formData.inv_module_wp[idx]);
+  updateDCPerfDisplay(formData.inverter_count||1);
+}
+// kW per string for display: em dash until there is a wattage to compute it from.
+function kwStrText(wp){const k=kwPerString(wp);return k>0?k.toFixed(2):'\u2014';}
 function onModCleaned(idx,field,val){
   if(!formData.inv_modules_cleaned[idx])formData.inv_modules_cleaned[idx]={cleaned:'',total:''};
   formData.inv_modules_cleaned[idx][field]=val;
 }
 
 // SCREEN 3: PERFORMANCE
+// POA drives PR. Left blank it used to pass silently with PR 0, which is how a
+// third of reports ended up with no PR at all. Blank is still allowed — the
+// pyranometer does fail — but it now has to be explained.
+const POA_MISSING_REASONS=[
+  'Pyranometer faulty',
+  'Pyranometer not installed',
+  'SCADA not working',
+  'Reading not taken',
+  'Other'
+];
+function onPoaChange(v){
+  formData.poa_kwh_m2=parseFloat(v)||0;
+  if(formData.poa_kwh_m2>0){formData.poa_missing_reason='';}
+  recalcPerformance();
+  buildScreen3();
+}
+function onPoaReason(v){
+  formData.poa_missing_reason=(v==='Other')?'Other: ':v;
+  buildScreen3();
+}
+function onPoaReasonText(v){
+  formData.poa_missing_reason='Other: '+(v||'');
+}
 function buildScreen3(){
   const el=document.getElementById('screen3');
   recalcPerformance();
   const dcCuf=formData.dc_cuf_pct,acCuf=formData.ac_cuf_pct,pr=formData.pr_pct;
   const prWarning=pr>0&&pr<70;
+  const poaMissing=!(parseFloat(formData.poa_kwh_m2)>0);
+  const poaReason=formData.poa_missing_reason||'';
+  const poaOther=/^Other:/.test(poaReason);
   el.innerHTML=`
     <div class="card">
       <div class="card-title">Irradiation data</div>
@@ -911,10 +1055,21 @@ function buildScreen3(){
         </div>
         <div><label>POA irradiation (kWh/m²)</label>
           <input type="number" inputmode="decimal" value="${formData.poa_kwh_m2||''}" placeholder="0"
-            id="s3poa" onchange="formData.poa_kwh_m2=parseFloat(this.value)||0;recalcPerformance();updatePerfDisplay()">
+            id="s3poa" class="${poaMissing?'input-err':''}" onchange="onPoaChange(this.value)">
           <div class="text-hint">Pure din ki dhoop ka total &middot; aam taur pe 4&ndash;7</div>
         </div>
       </div>
+      ${poaMissing?`
+      <div style="margin-top:8px">
+        <label>POA khaali hai &mdash; kyun? <span style="color:var(--red)">*</span></label>
+        <select id="s3poaReason" onchange="onPoaReason(this.value)" style="width:100%">
+          <option value=""${!poaReason?' selected':''}>Reason chuno</option>
+          ${POA_MISSING_REASONS.map(r=>`<option value="${r}"${(r==='Other'?poaOther:poaReason===r)?' selected':''}>${r}</option>`).join('')}
+        </select>
+        ${poaOther?`<input type="text" placeholder="Reason likho" value="${escHtml(formData.poa_missing_reason.replace(/^Other:\s*/,''))}"
+          style="margin-top:6px" onchange="onPoaReasonText(this.value)">`:''}
+        <div class="text-hint" style="margin-top:4px">POA ke bina PR nikal hi nahi sakta, 0% hi rahega.</div>
+      </div>`:''}
       <div style="margin-top:6px"><label>Peak power (kWh)</label>
         <input type="number" inputmode="decimal" value="${formData.peak_power_kwh||''}" placeholder="0"
           onchange="formData.peak_power_kwh=parseFloat(this.value)||0">
@@ -1138,6 +1293,9 @@ function buildScreen5(){
   const wti=formData.wti_c||0;
   const oti=formData.oti_c||0;
   const mogOpts=MOG_OPTIONS.map(o=>`<option value="${o}"${formData.mog_level===o?' selected':''}>${o}</option>`).join('');
+  // Cameras: the engineer enters the total and how many work; the shortfall is
+  // the remainder, never typed, same as the grass rows on screen 6.
+  const _cam=camCounts();
   const mogDangerOpts=['Critical','Low'];
   el.innerHTML=`
     <div class="card">
@@ -1182,6 +1340,24 @@ function buildScreen5(){
         <button class="silica-pill${formData.silica_gel==='Blue'?' silica-blue-active':''}" onclick="formData.silica_gel='Blue';buildScreen5()">🔵 Blue (Active)</button>
         <button class="silica-pill${formData.silica_gel==='Orange'?' silica-orange-active':''}" onclick="formData.silica_gel='Orange';buildScreen5()">🟠 Orange (Replace)</button>
       </div>
+    </div>
+    <div class="card">
+      <div class="card-title">CCTV cameras</div>
+      <div class="grid-pair">
+        <div><label>Total camera <span style="color:var(--red)">*</span></label>
+          <input type="number" inputmode="numeric" min="0" id="s5cTot" value="${formData.cameras_total!=null?formData.cameras_total:''}" placeholder="0"
+            class="${_cam.tot>0?'':'input-err'}" oninput="onCameras('total',this.value)">
+        </div>
+        <div><label>Chalu <span style="color:var(--red)">*</span></label>
+          <input type="number" inputmode="numeric" min="0" id="s5cWrk" value="${formData.cameras_working!=null?formData.cameras_working:''}" placeholder="0"
+            class="${formData.cameras_working!=null?'':'input-err'}" oninput="onCameras('working',this.value)">
+        </div>
+        <div><label>Band</label>
+          <input type="number" id="s5cDown" value="${_cam.tot>0?_cam.down:''}" placeholder="—" disabled
+            style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
+        </div>
+      </div>
+      <div id="s5cNote">${camNoteHtml(_cam)}</div>
     </div>
   `;
 }
@@ -1258,7 +1434,81 @@ function buildScreen6(){
       </div>
     </div>
   </div>`;
+  // Grass between the module rows. Counted in rows, not modules: site_config has
+  // no row count, so the total is entered. Uncleaned is the remainder, never
+  // typed — two figures that have to agree are two chances to miscount.
+  const _grs=grassCounts();
+  html+=`<div class="card">
+    <div class="card-title">Grass cutting</div>
+    <div class="grid-pair">
+      <div><label>Total row <span style="color:var(--red)">*</span></label>
+        <input type="number" inputmode="numeric" min="0" id="s6gTot" value="${formData.grass_rows_total!=null?formData.grass_rows_total:''}" placeholder="0"
+          class="${_grs.tot>0?'':'input-err'}" oninput="onGrassRows('total',this.value)">
+      </div>
+      <div><label>Saaf hui <span style="color:var(--red)">*</span></label>
+        <input type="number" inputmode="numeric" min="0" id="s6gCln" value="${formData.grass_rows_cleaned!=null?formData.grass_rows_cleaned:''}" placeholder="0"
+          class="${formData.grass_rows_cleaned!=null?'':'input-err'}" oninput="onGrassRows('cleaned',this.value)">
+      </div>
+      <div><label>Baaki</label>
+        <input type="number" id="s6gUn" value="${_grs.tot>0?_grs.un:''}" placeholder="—" disabled
+          style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
+      </div>
+    </div>
+    <div id="s6gNote">${grassNoteHtml(_grs)}</div>
+  </div>`;
   el.innerHTML=html;
+}
+// Cameras and grass rows: the engineer types the total and the done count, and
+// the remainder appears as they type. These update the derived box in place
+// rather than calling buildScreen5/6 — a rebuild replaces the innerHTML and
+// would pull focus out of the field mid-keystroke, which is why these used to
+// wait for onchange (i.e. for the engineer to tap somewhere else first).
+function camCounts(){
+  const t=parseInt(formData.cameras_total,10), w=parseInt(formData.cameras_working,10);
+  const tot=Number.isFinite(t)&&t>0?t:0;
+  const wrk=Number.isFinite(w)&&w>0?w:0;
+  const down=tot>0?Math.max(tot-wrk,0):0;
+  formData.cameras_not_working=tot>0?down:null;
+  return{tot,wrk,down,over:tot>0&&wrk>tot};
+}
+function camNoteHtml(c){
+  if(c.over)return`<div class="warning-box" style="margin-top:8px">${c.wrk} chalu bataye hain par total ${c.tot} hi hain. Number check karo.</div>`;
+  if(c.tot>0&&c.down>0)return`<div class="warning-box" style="margin-top:8px">${c.down} camera band hai${c.down>1?'n':''} &mdash; ticket pehle se nahi hai to bana do.</div>`;
+  return'';
+}
+function onCameras(which,val){
+  const v=parseInt(val,10);
+  formData['cameras_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
+  const c=camCounts();
+  const d=document.getElementById('s5cDown'); if(d)d.value=c.tot>0?c.down:'';
+  const t=document.getElementById('s5cTot'); if(t)t.classList.toggle('input-err',!(c.tot>0));
+  const w=document.getElementById('s5cWrk'); if(w)w.classList.toggle('input-err',formData.cameras_working==null);
+  const n=document.getElementById('s5cNote'); if(n)n.innerHTML=camNoteHtml(c);
+}
+function grassCounts(){
+  const t=parseInt(formData.grass_rows_total,10), c=parseInt(formData.grass_rows_cleaned,10);
+  const tot=Number.isFinite(t)&&t>0?t:0;
+  const cln=Number.isFinite(c)&&c>0?c:0;
+  const un=tot>0?Math.max(tot-cln,0):0;
+  formData.grass_rows_uncleaned=tot>0?un:null;
+  return{tot,cln,un,over:tot>0&&cln>tot};
+}
+function grassNoteHtml(g){
+  if(g.over)return`<div class="warning-box" style="margin-top:8px">${g.cln} row saaf batai hain par total ${g.tot} hi hain. Number check karo.</div>`;
+  if(g.tot>0)return`<div class="auto-calc" style="margin-top:8px">
+      <div class="auto-calc-label">Ho gaya</div>
+      <div class="auto-calc-value">${g.tot} me se ${g.cln} row &middot; ${Math.round(g.cln/g.tot*100)}%</div>
+    </div>`;
+  return'';
+}
+function onGrassRows(which,val){
+  const v=parseInt(val,10);
+  formData['grass_rows_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
+  const g=grassCounts();
+  const u=document.getElementById('s6gUn'); if(u)u.value=g.tot>0?g.un:'';
+  const t=document.getElementById('s6gTot'); if(t)t.classList.toggle('input-err',!(g.tot>0));
+  const c=document.getElementById('s6gCln'); if(c)c.classList.toggle('input-err',formData.grass_rows_cleaned==null);
+  const n=document.getElementById('s6gNote'); if(n)n.innerHTML=grassNoteHtml(g);
 }
 function setCycleStatus(key,elem,status){formData[key]=status;buildScreen6();}
 
@@ -1496,10 +1746,13 @@ async function submitReport(){
       inv_gen:formData.inv_gen||[],
       inv_strings:formData.strings_per_inv||[],
       inv_strings_count:formData.inv_strings_count||[],
+      inv_module_wp:formData.inv_module_wp||[],
       inv_modules_cleaned:formData.inv_modules_cleaned,
       total_gen_kwh:formData.total_gen_kwh,
       peak_radiation_wm2:formData.peak_radiation_wm2,
       poa_kwh_m2:formData.poa_kwh_m2,
+      poa_missing_reason:formData.poa_missing_reason||null,
+      late_reason:formData.late_reason||null,
       peak_power_kwh:formData.peak_power_kwh,
       ac_cuf_pct:formData.ac_cuf_pct,
       dc_cuf_pct:formData.dc_cuf_pct,
@@ -1517,6 +1770,12 @@ async function submitReport(){
       cleaning_c3_status:formData.cleaning_c3_status,cleaning_c3_tds:formData.cleaning_c3_tds,
       modules_cleaned_today:formData.modules_cleaned_today,
       modules_total:formData.modules_total,
+      grass_rows_cleaned:formData.grass_rows_cleaned,
+      grass_rows_uncleaned:formData.grass_rows_uncleaned,
+      grass_rows_total:formData.grass_rows_total,
+      cameras_total:formData.cameras_total,
+      cameras_working:formData.cameras_working,
+      cameras_not_working:formData.cameras_not_working,
       weather:formData.weather,
       rain:formData.rain, rain_intensity:formData.rain_intensity||null,
       rain_modules_cleaned:formData.rain_modules_cleaned,
@@ -1660,7 +1919,7 @@ ${invLines}
 Total :- ${formData.total_gen_kwh} kWh
 
 Peak radiation :- ${formData.peak_radiation_wm2||0} W/m²
-POA :- ${formData.poa_kwh_m2||0} kWh/m²
+POA :- ${formData.poa_kwh_m2>0?formData.poa_kwh_m2+' kWh/m²':'not recorded ('+(formData.poa_missing_reason||'no reason')+')'}
 Peak Power :- ${formData.peak_power_kwh||0} kWh
 DC CUF :- ${formData.dc_cuf_pct}% | AC CUF :- ${formData.ac_cuf_pct}%
 PR :- ${formData.pr_pct}%
@@ -1678,6 +1937,8 @@ Weather :- ${formData.weather||'—'} | Rain :- ${formData.rain?(formData.rain_i
 
 Module cleaning :- C1: ${formData.cleaning_c1_status} | C2: ${formData.cleaning_c2_status} | C3: ${formData.cleaning_c3_status}
 Modules cleaned :- ${formData.modules_cleaned_today||0} / ${formData.modules_total||'—'}
+Grass cutting :- ${(()=>{const c=parseInt(formData.grass_rows_cleaned,10)||0,u=parseInt(formData.grass_rows_uncleaned,10)||0,tt=parseInt(formData.grass_rows_total,10)||0,t=tt>0?tt:c+u;return t>0?`${c} of ${t} rows (${Math.round(c/t*100)}%)`:'not recorded';})()}
+Cameras :- ${(()=>{const t=parseInt(formData.cameras_total,10)||0,w=parseInt(formData.cameras_working,10)||0;return t>0?`${w} of ${t} working${t-w>0?` (${t-w} down)`:''}`:'not recorded';})()}
 
 Activity :- ${formData.daily_activity||'—'}
 Remarks :- ${formData.remarks||'—'}
