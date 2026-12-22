@@ -565,11 +565,13 @@ function validateReport(screen){
   const wti=parseFloat(formData.wti_c)||0, oti=parseFloat(formData.oti_c)||0;
   if(wti>VAL_MAX_TEMP)err(5,`WTI ${wti}\u00b0C hai. Koi transformer ${VAL_MAX_TEMP}\u00b0C se upar nahi chalta \u2014 reading dobara dekho.`);
   if(oti>VAL_MAX_TEMP)err(5,`OTI ${oti}\u00b0C hai. Koi transformer ${VAL_MAX_TEMP}\u00b0C se upar nahi chalta \u2014 reading dobara dekho.`);
-  // Cameras: both figures required; 0 working is a valid answer, blank is not.
+  // Cameras: both figures required, and 0 is a real answer -- some sites have
+  // no CCTV at all, and the old check rejected 0 as if the box were empty, so
+  // those sites could not file. Only an empty box blocks now, never a zero.
   const cT=parseInt(formData.cameras_total,10), cW=parseInt(formData.cameras_working,10);
-  if(!Number.isFinite(cT)||cT<=0)err(5,'Camera: site pe total kitne camera hain, wo daalo.');
+  if(!Number.isFinite(cT)||cT<0)err(5,'Camera: site pe total kitne camera hain wo daalo (ek bhi nahi to 0).');
   if(!Number.isFinite(cW)||cW<0)err(5,'Camera: kitne chalu hain wo daalo (ek bhi nahi to 0).');
-  else if(Number.isFinite(cT)&&cT>0&&cW>cT)err(5,`Camera: ${cW} chalu bataye hain par total ${cT} hi hain. Number check karo.`);
+  else if(Number.isFinite(cT)&&cT>=0&&cW>cT)err(5,`Camera: ${cW} chalu bataye hain par total ${cT} hi hain. Number check karo.`);
   return{errors,warnings};
 }
 // Shows the current screen's errors at its top; true when the screen may advance
@@ -1346,14 +1348,14 @@ function buildScreen5(){
       <div class="grid-pair">
         <div><label>Total camera <span style="color:var(--red)">*</span></label>
           <input type="number" inputmode="numeric" min="0" id="s5cTot" value="${formData.cameras_total!=null?formData.cameras_total:''}" placeholder="0"
-            class="${_cam.tot>0?'':'input-err'}" oninput="onCameras('total',this.value)">
+            class="${_cam.hasTot?'':'input-err'}" oninput="onCameras('total',this.value)">
         </div>
         <div><label>Chalu <span style="color:var(--red)">*</span></label>
           <input type="number" inputmode="numeric" min="0" id="s5cWrk" value="${formData.cameras_working!=null?formData.cameras_working:''}" placeholder="0"
             class="${formData.cameras_working!=null?'':'input-err'}" oninput="onCameras('working',this.value)">
         </div>
         <div><label>Band</label>
-          <input type="number" id="s5cDown" value="${_cam.tot>0?_cam.down:''}" placeholder="—" disabled
+          <input type="number" id="s5cDown" value="${_cam.hasTot?_cam.down:''}" placeholder="—" disabled
             style="background:var(--bg2,#f8f7f5);color:var(--text-muted)">
         </div>
       </div>
@@ -1465,23 +1467,24 @@ function buildScreen6(){
 // wait for onchange (i.e. for the engineer to tap somewhere else first).
 function camCounts(){
   const t=parseInt(formData.cameras_total,10), w=parseInt(formData.cameras_working,10);
-  const tot=Number.isFinite(t)&&t>0?t:0;
+  const hasTot=Number.isFinite(t)&&t>=0;      // 0 is an answer; blank is not
+  const tot=hasTot?t:0;
   const wrk=Number.isFinite(w)&&w>0?w:0;
-  const down=tot>0?Math.max(tot-wrk,0):0;
-  formData.cameras_not_working=tot>0?down:null;
-  return{tot,wrk,down,over:tot>0&&wrk>tot};
+  const down=hasTot?Math.max(tot-wrk,0):0;
+  formData.cameras_not_working=hasTot?down:null;
+  return{tot,wrk,down,hasTot,over:hasTot&&wrk>tot};
 }
 function camNoteHtml(c){
   if(c.over)return`<div class="warning-box" style="margin-top:8px">${c.wrk} chalu bataye hain par total ${c.tot} hi hain. Number check karo.</div>`;
-  if(c.tot>0&&c.down>0)return`<div class="warning-box" style="margin-top:8px">${c.down} camera band hai${c.down>1?'n':''} &mdash; ticket pehle se nahi hai to bana do.</div>`;
+  if(c.hasTot&&c.down>0)return`<div class="warning-box" style="margin-top:8px">${c.down} camera band hai${c.down>1?'n':''} &mdash; ticket pehle se nahi hai to bana do.</div>`;
   return'';
 }
 function onCameras(which,val){
   const v=parseInt(val,10);
   formData['cameras_'+which]=(Number.isFinite(v)&&v>=0)?v:null;
   const c=camCounts();
-  const d=document.getElementById('s5cDown'); if(d)d.value=c.tot>0?c.down:'';
-  const t=document.getElementById('s5cTot'); if(t)t.classList.toggle('input-err',!(c.tot>0));
+  const d=document.getElementById('s5cDown'); if(d)d.value=c.hasTot?c.down:'';
+  const t=document.getElementById('s5cTot'); if(t)t.classList.toggle('input-err',!c.hasTot);
   const w=document.getElementById('s5cWrk'); if(w)w.classList.toggle('input-err',formData.cameras_working==null);
   const n=document.getElementById('s5cNote'); if(n)n.innerHTML=camNoteHtml(c);
 }
