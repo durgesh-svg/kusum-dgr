@@ -623,3 +623,12 @@ body.modal-open{overflow:hidden}
 /* Placeholder visibility */
 input::placeholder{color:#94a3b8;font-size:11px;opacity:1}
 input[type="number"]::placeholder{color:#94a3b8;font-style:normal}
+
+/* Outage time: two big dropdowns instead of a 24-hour keypad. Deliberately
+   larger than the form's other controls -- these are tapped with a thumb,
+   outdoors, and picking the wrong one silently changes the outage length. */
+.time-pick{display:grid;grid-template-columns:1.25fr 1fr;gap:8px}
+.time-pick select{font-size:15px;font-weight:600;padding:11px 8px;text-align:center}
+@media(max-width:540px){
+  .time-pick select{font-size:16px;padding:13px 6px}
+}

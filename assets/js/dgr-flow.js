@@ -484,32 +484,32 @@ function validateReport(screen){
   let over=[];
   for(let i=0;i<n;i++){
     const g=parseFloat(gen[i])||0, s=parseFloat(sc[i])||0;
-    if(g<0)err(2,`Inverter ${i+1}: generation cannot be negative`);
+    if(g<0)err(2,`Inverter ${i+1}: generation minus me nahi ho sakti.`);
     if(s>0&&g>s*VAL_KW_PER_STRING*VAL_MAX_SY)
-      err(2,`Inverter ${i+1}: ${g.toLocaleString('en-IN')} kWh is more than ${s} strings can make in a day (max about ${Math.round(s*VAL_KW_PER_STRING*VAL_MAX_SY).toLocaleString('en-IN')} kWh). Check the kWh or the string count.`);
+      err(2,`Inverter ${i+1}: ${g.toLocaleString('en-IN')} kWh bahut zyada hai. ${s} string se ek din me zyada se zyada ${Math.round(s*VAL_KW_PER_STRING*VAL_MAX_SY).toLocaleString('en-IN')} kWh hi banti hai. kWh ya string ka number check karo.`);
     if(s>0&&design[i]>0&&s>design[i])over.push(`${i+1} (${s} of ${design[i]})`);
   }
   const dc=parseFloat(formData.dc_capacity_kw)||0, total=parseFloat(formData.total_gen_kwh)||0;
   if(dc>0&&total>dc*VAL_MAX_SY)
-    err(2,`Total ${total.toLocaleString('en-IN')} kWh is more than a ${dc.toLocaleString('en-IN')} kW plant can make in a day (max about ${Math.round(dc*VAL_MAX_SY).toLocaleString('en-IN')} kWh).`);
-  if(over.length)warn('strings_over',`Strings above the site's design count on inverter ${over.join(', ')}. Confirm the count is right.`);
+    err(2,`Total ${total.toLocaleString('en-IN')} kWh bahut zyada hai. ${dc.toLocaleString('en-IN')} kW ke plant se ek din me zyada se zyada ${Math.round(dc*VAL_MAX_SY).toLocaleString('en-IN')} kWh hi banti hai.`);
+  if(over.length)warn('strings_over',`Inverter ${over.join(', ')} pe string design se zyada hain. Number sahi hai to tick karke aage badho.`);
   // Screen 3: performance
   const pr=parseFloat(formData.pr_pct)||0, poa=parseFloat(formData.poa_kwh_m2)||0, peak=parseFloat(formData.peak_radiation_wm2)||0;
-  if(pr>100)err(3,`PR ${pr}% is above 100%. The POA (${poa} kWh/m²) or the generation is wrong.`);
-  if(poa>VAL_MAX_POA)err(3,`POA ${poa} kWh/m² is not possible in a day (max ${VAL_MAX_POA}). Enter kWh/m², not W/m².`);
-  if(peak>VAL_MAX_PEAK)err(3,`Peak radiation ${peak} W/m² is above ${VAL_MAX_PEAK}. Check the reading.`);
+  if(pr>100)err(3,`PR ${pr}% aa raha hai, jo 100% se upar nahi ho sakta. Ya to POA (${poa} kWh/m²) galat hai ya generation. POA dobara padho.`);
+  if(poa>VAL_MAX_POA)err(3,`POA ${poa} kWh/m² ek din me ho hi nahi sakti (zyada se zyada ${VAL_MAX_POA}). kWh/m² daalo, W/m² nahi.`);
+  if(peak>VAL_MAX_PEAK)err(3,`Peak radiation ${peak} W/m² bahut zyada hai (zyada se zyada ${VAL_MAX_PEAK}). Reading dobara dekho.`);
   // Screen 4: outage windows
   const win=(list,label,need,needLabel)=>list.forEach((o,i)=>{
-    if(!o.from||!o.to){err(4,`${label} ${i+1}: enter both From and To times`);return;}
-    if(o.to<=o.from)err(4,`${label} ${i+1}: ends (${o.to}) before it starts (${o.from})`);
-    if(!o[need])err(4,`${label} ${i+1}: select the ${needLabel}`);
+    if(!o.from||!o.to){err(4,`${label} ${i+1}: "Kab se" aur "Kab tak" dono ka time daalo.`);return;}
+    if(o.to<=o.from)err(4,`${label} ${i+1}: khatam hone ka time (${to12h(o.to)}) shuru hone ke time (${to12h(o.from)}) se pehle hai. AM/PM check karo.`);
+    if(!o[need])err(4,`${label} ${i+1}: ${needLabel} select karo.`);
   });
   if(formData.grid_outage)win(formData.grid_outage_details||[],'Grid outage','reason','reason');
   if(formData.plant_outage)win(formData.plant_outage_details||[],'Plant fault','fault_code','fault code');
   // Screen 5: transformer
   const wti=parseFloat(formData.wti_c)||0, oti=parseFloat(formData.oti_c)||0;
-  if(wti>VAL_MAX_TEMP)err(5,`WTI ${wti}°C is above ${VAL_MAX_TEMP}°C; no transformer runs that hot. Check the reading.`);
-  if(oti>VAL_MAX_TEMP)err(5,`OTI ${oti}°C is above ${VAL_MAX_TEMP}°C; no transformer runs that hot. Check the reading.`);
+  if(wti>VAL_MAX_TEMP)err(5,`WTI ${wti}°C hai. Koi transformer ${VAL_MAX_TEMP}°C se upar nahi chalta — reading dobara dekho.`);
+  if(oti>VAL_MAX_TEMP)err(5,`OTI ${oti}°C hai. Koi transformer ${VAL_MAX_TEMP}°C se upar nahi chalta — reading dobara dekho.`);
   return{errors,warnings};
 }
 // Shows the current screen's errors at its top; true when the screen may advance
@@ -521,7 +521,7 @@ function showScreenErrors(screen){
   if(!errors.length)return true;
   const box=document.createElement('div');
   box.id='sValErr';box.className='error-box';box.style.marginBottom='10px';
-  box.innerHTML=`<div style="font-weight:700;margin-bottom:4px">Fix before continuing</div>`+errors.map(e=>`<div style="margin-top:3px">• ${escHtml(e.msg)}</div>`).join('');
+  box.innerHTML=`<div style="font-weight:700;margin-bottom:4px">Aage badhne se pehle ye theek karo</div>`+errors.map(e=>`<div style="margin-top:3px">• ${escHtml(e.msg)}</div>`).join('');
   el.insertBefore(box,el.firstChild);
   box.scrollIntoView({behavior:'smooth',block:'start'});
   return false;
@@ -907,10 +907,12 @@ function buildScreen3(){
         <div><label>Peak radiation (W/m²)</label>
           <input type="number" inputmode="decimal" value="${formData.peak_radiation_wm2||''}" placeholder="0"
             id="s3rad" onchange="formData.peak_radiation_wm2=parseFloat(this.value)||0">
+          <div class="text-hint">Din ka sabse tez reading &middot; aam taur pe 700&ndash;1000</div>
         </div>
         <div><label>POA irradiation (kWh/m²)</label>
           <input type="number" inputmode="decimal" value="${formData.poa_kwh_m2||''}" placeholder="0"
             id="s3poa" onchange="formData.poa_kwh_m2=parseFloat(this.value)||0;recalcPerformance();updatePerfDisplay()">
+          <div class="text-hint">Pure din ki dhoop ka total &middot; aam taur pe 4&ndash;7</div>
         </div>
       </div>
       <div style="margin-top:6px"><label>Peak power (kWh)</label>
@@ -945,6 +947,69 @@ function updatePerfDisplay(){
 }
 
 // SCREEN 4: GRID & PLANT OUTAGE
+// Engineers read a clock, not a 24-hour string: on a phone 07:40 and 19:40
+// look the same and get picked wrong. Times are still STORED as "HH:MM" in 24
+// hours -- calcMins, the sheet sync and the database all depend on that -- only
+// what is shown and what is tapped changes.
+function to12h(hhmm){
+  if(!hhmm)return '';
+  const p=String(hhmm).split(':'), h=parseInt(p[0],10), m=parseInt(p[1],10);
+  if(!Number.isFinite(h)||!Number.isFinite(m))return hhmm;
+  return `${h%12===0?12:h%12}:${String(m).padStart(2,'0')} ${h<12?'AM':'PM'}`;
+}
+// Two taps, and nothing to work out. The hour list is written the way a clock
+// is read -- "7 AM", "7 PM" -- so AM/PM is never a separate decision; picking
+// the wrong half of the day was the whole problem. Minutes step by 5, and a
+// value already recorded off that grid keeps its own option instead of being
+// snapped to the nearest one.
+function hourLabel(H){
+  return `${H%12===0?12:H%12} ${H<12?'AM':'PM'}`;
+}
+function timePicker(kind,idx,field,val){
+  const p=String(val||'').split(':');
+  const curH=Number.isFinite(parseInt(p[0],10))?parseInt(p[0],10):null;
+  const curM=p[1]?String(parseInt(p[1],10)).padStart(2,'0'):'';
+  const hOpts=['<option value="">-- ghanta --</option>'].concat(
+    Array.from({length:24},(_,H)=>
+      `<option value="${H}"${curH===H?' selected':''}>${hourLabel(H)}</option>`)).join('');
+  let mins=Array.from({length:12},(_,k)=>String(k*5).padStart(2,'0'));
+  if(curM&&mins.indexOf(curM)<0)mins=mins.concat([curM]).sort();
+  const mOpts=['<option value="">-- min --</option>'].concat(
+    mins.map(m=>`<option value="${m}"${curM===m?' selected':''}>${m} min</option>`)).join('');
+  const on=part=>`onchange="setOutageTime('${kind}',${idx},'${field}','${part}',this.value)"`;
+  return `<div class="time-pick">
+      <select ${on('h')}>${hOpts}</select>
+      <select ${on('m')}>${mOpts}</select>
+    </div>`;
+}
+function setOutageTime(kind,idx,field,part,val){
+  const list=kind==='grid'?formData.grid_outage_details:formData.plant_outage_details;
+  const o=(list||[])[idx]; if(!o)return;
+  const p=String(o[field]||'').split(':');
+  let H=Number.isFinite(parseInt(p[0],10))?parseInt(p[0],10):null;
+  let M=p[1]?parseInt(p[1],10):0;
+  if(part==='h')H=val===''?null:parseInt(val,10);
+  if(part==='m')M=val===''?0:parseInt(val,10);
+  // The hour alone is a usable time; minutes default to the top of the hour.
+  o[field]=(H===null||!Number.isFinite(H))?'':`${String(H).padStart(2,'0')}:${String(M||0).padStart(2,'0')}`;
+  buildScreen4();
+}
+// WTI/OTI peak time only ever falls in the 12-2 PM window, so the whole list
+// fits in one dropdown. A 24-hour box made engineers guess whether the peak was
+// 13:30 or 1:30; here there is nothing to convert.
+function peakTimePicker(field){
+  const cur=formData[field]||'';
+  let slots=[];
+  for(let H=12;H<=14;H++)for(let M=0;M<60;M+=15){
+    if(H===14&&M>0)break;
+    slots.push(`${String(H).padStart(2,'0')}:${String(M).padStart(2,'0')}`);
+  }
+  if(cur&&slots.indexOf(cur)<0)slots=slots.concat([cur]).sort();
+  const opts=['<option value="">-- time --</option>'].concat(
+    slots.map(t=>`<option value="${t}"${cur===t?' selected':''}>${to12h(t)}</option>`)).join('');
+  return `<select style="font-size:14px;font-weight:600;text-align:center;padding:9px 4px"
+      onchange="formData.${field}=this.value">${opts}</select>`;
+}
 function calcMins(from,to){
   if(!from||!to)return 0;
   const [fh,fm]=from.split(':').map(Number);
@@ -974,9 +1039,11 @@ function buildScreen4(){
           <span style="font-size:10px;color:var(--red);cursor:pointer" onclick="removeGridOutage(${i})">Remove</span>
         </div>
       </div>
-      <div class="grid-2" style="margin-bottom:6px">
-        <div><label>From</label><input type="time" value="${o.from||''}" onchange="formData.grid_outage_details[${i}].from=this.value;buildScreen4()"></div>
-        <div><label>To</label><input type="time" value="${o.to||''}" onchange="formData.grid_outage_details[${i}].to=this.value;buildScreen4()"></div>
+      <div style="margin-bottom:6px">
+        <label>Kab se (From)</label>${timePicker('grid',i,'from',o.from||'')}
+      </div>
+      <div style="margin-bottom:6px">
+        <label>Kab tak (To)</label>${timePicker('grid',i,'to',o.to||'')}
       </div>
       <div style="margin-bottom:4px">
         <label>Reason</label>
@@ -999,9 +1066,11 @@ function buildScreen4(){
           <span style="font-size:10px;color:var(--red);cursor:pointer" onclick="removePlantOutage(${i})">Remove</span>
         </div>
       </div>
-      <div class="grid-2" style="margin-bottom:6px">
-        <div><label>From</label><input type="time" value="${o.from||''}" onchange="formData.plant_outage_details[${i}].from=this.value;buildScreen4()"></div>
-        <div><label>To</label><input type="time" value="${o.to||''}" onchange="formData.plant_outage_details[${i}].to=this.value;buildScreen4()"></div>
+      <div style="margin-bottom:6px">
+        <label>Kab se (From)</label>${timePicker('plant',i,'from',o.from||'')}
+      </div>
+      <div style="margin-bottom:6px">
+        <label>Kab tak (To)</label>${timePicker('plant',i,'to',o.to||'')}
       </div>
       <div style="margin-bottom:4px">
         <label>Fault code</label>
@@ -1073,7 +1142,7 @@ function buildScreen5(){
   el.innerHTML=`
     <div class="card">
       <div style="font-size:12px;font-weight:700;color:var(--text)">Transformer Temperature</div>
-      <div class="text-hint" style="margin-bottom:4px">Peak readings during 12:00 – 14:00</div>
+      <div class="text-hint" style="margin-bottom:4px">Dopahar 12 se 2 ke beech ki sabse zyada reading</div>
       <div class="equip-card-grid">
         <div class="equip-card">
           <div class="equip-card-label">WTI (Winding)</div>
@@ -1089,17 +1158,13 @@ function buildScreen5(){
         </div>
         <div class="equip-card">
           <div class="equip-card-label">WTI Peak Time</div>
-          <input type="time" value="${formData.wti_peak_time||''}" min="12:00" max="14:00"
-            style="font-size:13px;font-weight:600;text-align:center"
-            onchange="formData.wti_peak_time=this.value">
-          <div class="equip-card-unit">12–14 window</div>
+          ${peakTimePicker('wti_peak_time')}
+          <div class="equip-card-unit">dopahar 12 se 2</div>
         </div>
         <div class="equip-card">
           <div class="equip-card-label">OTI Peak Time</div>
-          <input type="time" value="${formData.oti_peak_time||''}" min="12:00" max="14:00"
-            style="font-size:13px;font-weight:600;text-align:center"
-            onchange="formData.oti_peak_time=this.value">
-          <div class="equip-card-unit">12–14 window</div>
+          ${peakTimePicker('oti_peak_time')}
+          <div class="equip-card-unit">dopahar 12 se 2</div>
         </div>
       </div>
       ${wti>85?`<div class="warning-box" style="margin-top:8px">WTI ${wti}°C exceeds 85°C — flagged for review</div>`:''}
@@ -1573,7 +1638,7 @@ function buildWhatsAppMsg(){
   let gridDetails='';
   if(formData.grid_outage&&formData.grid_outage_details){
     formData.grid_outage_details.forEach(o=>{
-      gridDetails+=`\n  ${o.from||'?'}–${o.to||'?'} · ${o.reason||''}${o.reason==='Others'?' '+( o.reason_other||''):''}`;
+      gridDetails+=`\n  ${to12h(o.from)||'?'} – ${to12h(o.to)||'?'} · ${o.reason||''}${o.reason==='Others'?' '+( o.reason_other||''):''}`;
     });
   }
 
@@ -1582,7 +1647,7 @@ function buildWhatsAppMsg(){
   let plantDetails='';
   if(formData.plant_outage&&formData.plant_outage_details){
     formData.plant_outage_details.forEach(o=>{
-      plantDetails+=`\n  ${o.from||'?'}–${o.to||'?'} · ${o.fault_code||''}${o.sub_fault?' ('+o.sub_fault+')':''}`;
+      plantDetails+=`\n  ${to12h(o.from)||'?'} – ${to12h(o.to)||'?'} · ${o.fault_code||''}${o.sub_fault?' ('+o.sub_fault+')':''}`;
     });
   }
 
