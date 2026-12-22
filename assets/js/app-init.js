@@ -66,6 +66,17 @@ if('serviceWorker' in navigator){
       if(!tag)return;
       if(_etag===null){_etag=tag;return;}   // first run — store baseline
       if(tag!==_etag){
+        // Nothing is written anywhere until submitReport() runs, so reloading
+        // while an engineer is part-way through the nine screens throws away
+        // everything they have typed. Hold the new version back until they are
+        // off the wizard; _etag is left stale on purpose, so the next check --
+        // five minutes later -- picks the reload up again.
+        const inReport = typeof currentScreen!=='undefined' && currentScreen>=1 && currentScreen<=9
+          && typeof formData!=='undefined' && formData && formData.site_name;
+        if(inReport){
+          console.log('[DGR] New version ready — holding until this report is done');
+          return;
+        }
         console.log('[DGR] New version deployed — reloading');
         window.location.reload(true);
       }
