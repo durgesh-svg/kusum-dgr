@@ -6,3 +6,4 @@
 # extracted into .claude/, which is committed
 .claude.zip
 .preview/
+reports/

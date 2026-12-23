@@ -115,14 +115,28 @@ async function downloadDgrExcel(){
   const btn=document.getElementById('dlBtn');
   if(btn){btn.disabled=true;btn.textContent='Preparing...';}
   try{
-    let query=sb.from('dgr_submissions').select('*').order('report_date',{ascending:true});
-    if(site)query=query.eq('site_name',site);
-    if(from)query=query.gte('report_date',from);
-    if(to)query=query.lte('report_date',to);
-    if(status!=='all')query=query.eq('status',status);
-    const{data,error}=await query;
-    if(error)throw error;
-    if(!data||data.length===0){alert('No records found for selected filters.');return;}
+    // PostgREST stops at 1000 rows per request and says nothing about it. With
+    // 48 sites that is about three weeks, so every longer export was being cut
+    // off silently -- ask for a six-month range and ~22 days came back. Page
+    // through until a short page arrives.
+    const PAGE=1000;
+    const data=[];
+    for(let offset=0;;offset+=PAGE){
+      let query=sb.from('dgr_submissions').select('*')
+        .order('report_date',{ascending:true}).order('site_name',{ascending:true})
+        .range(offset,offset+PAGE-1);
+      if(site)query=query.eq('site_name',site);
+      if(from)query=query.gte('report_date',from);
+      if(to)query=query.lte('report_date',to);
+      if(status!=='all')query=query.eq('status',status);
+      const{data:page,error}=await query;
+      if(error)throw error;
+      if(!page||page.length===0)break;
+      data.push(...page);
+      if(btn)btn.textContent=`Preparing... ${data.length} rows`;
+      if(page.length<PAGE)break;
+    }
+    if(data.length===0){alert('No records found for selected filters.');return;}
     const rows=data.map(d=>formatDgrRowForSheet(d));
     const ws=XLSX.utils.aoa_to_sheet([DGR_SHEET_HEADERS,...rows]);
     ws['!cols']=DGR_SHEET_HEADERS.map(h=>({wch:Math.max(h.length+2,12)}));

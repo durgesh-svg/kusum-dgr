@@ -74,11 +74,25 @@ async function renderOverview(filterSite = '', filterFrom = '', filterTo = '') {
 
   // Fetch submissions in range (for charts/tables)
   // Only fetch columns needed for overview — avoids pulling large inv_gen/image_urls JSON
-  let query = sb.from('dgr_submissions')
-    .select('id,site_name,report_date,created_at,submitted_by_name,status,total_gen_kwh,dc_cuf_pct,ac_cuf_pct,pr_pct,dc_capacity_kw,grid_outage,plant_outage,plant_outage_details,wti_c,oti_c')
-    .gte('report_date', filterFrom).lte('report_date', filterTo).order('report_date', { ascending: false });
-  if (filterSite) query = query.eq('site_name', filterSite);
-  const { data: rows, error } = await query;
+  // PostgREST caps a request at 1000 rows and gives no sign that it did. The
+  // default 30-day range across ~50 sites is already past that, so Overview
+  // was drawing its charts from roughly the newest three weeks and calling it
+  // a month. Page through instead.
+  const OV_PAGE = 1000;
+  let rows = [], error = null;
+  for (let offset = 0; ; offset += OV_PAGE) {
+    let query = sb.from('dgr_submissions')
+      .select('id,site_name,report_date,created_at,submitted_by_name,status,total_gen_kwh,dc_cuf_pct,ac_cuf_pct,pr_pct,dc_capacity_kw,grid_outage,plant_outage,plant_outage_details,wti_c,oti_c')
+      .gte('report_date', filterFrom).lte('report_date', filterTo)
+      .order('report_date', { ascending: false }).order('site_name', { ascending: true })
+      .range(offset, offset + OV_PAGE - 1);
+    if (filterSite) query = query.eq('site_name', filterSite);
+    const { data: page, error: pErr } = await query;
+    if (pErr) { error = pErr; break; }
+    if (!page || page.length === 0) break;
+    rows = rows.concat(page);
+    if (page.length < OV_PAGE) break;
+  }
   if (error) { el.innerHTML = `<div class="card" style="color:var(--red)">Error: ${error.message}</div>`; return; }
 
   ovAllRows = rows || [];
